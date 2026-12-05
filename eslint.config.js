@@ -8,6 +8,8 @@ export default tseslint.config(
       "dist/**",
       "coverage/**",
       "node_modules/**",
+      "engine/node_modules/**",
+      "engine/dist/**",
       ".opencode/**",
     ],
   },
@@ -18,6 +20,16 @@ export default tseslint.config(
       globals: {
         ...globals.node,
       },
+    },
+  },
+  {
+    files: ["engine/**/*.ts"],
+    rules: {
+      "@typescript-eslint/no-explicit-any": "off",
+      "@typescript-eslint/no-unused-vars": [
+        "error",
+        { argsIgnorePattern: "^_", varsIgnorePattern: "^_" },
+      ],
     },
   },
   {
