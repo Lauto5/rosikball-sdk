@@ -4,7 +4,7 @@
 
 <escape> </escape>
 
-> **Project status:** Early Development — Architecture and Foundation Phase.
+> **Project status:** Early Development — SDK foundation complete; RosikBall Engine MVP boots the official host in Node.js.
 
 ## 1. Overview
 
@@ -218,7 +218,9 @@ Potential limitations:
 - Additional runtime dependencies.
 - More complex lifecycle management.
 
-**Current decision:** Neither option has been validated. The architecture must support both possibilities without prematurely committing to either.
+**Current decision:** Option A is validated at MVP level. The independent `engine/` package boots the official PlayCanvas host with the `null` graphics device, creates a real WebRTC room in Node.js, and requires no browser or Chromium. See [`docs/runtime/node-poc.md`](docs/runtime/node-poc.md) and [`engine/README.md`](engine/README.md).
+
+Option B remains documented as a fallback, not the selected direction.
 
 ## 6. Runtime and Distribution Model
 
@@ -354,9 +356,9 @@ The following decisions are currently established:
 | Distribution target | npm |
 | Initial room model | One room per SDK application |
 | Deployment direction | Local execution |
-| Runtime strategy | Not yet validated |
+| Runtime strategy | Node.js-native runtime (Engine MVP validated) |
 | Communication protocol | REP |
-| Initial implementation scope | SDK foundation |
+| Initial implementation scope | SDK foundation + Engine bootstrap MVP |
 
 ### Single-room constraint
 
@@ -444,6 +446,13 @@ bun run typecheck
 
 # Build the library
 bun run build
+
+# Engine (Node.js >= 20.19, requires --experimental-network-imports for the host)
+cd engine
+bun install
+bun run typecheck
+bun run test
+bun run smoke
 ```
 
 The exact scripts must correspond to the project's `package.json`.
