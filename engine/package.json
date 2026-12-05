@@ -1,0 +1,31 @@
+{
+  "name": "@rosikball/engine",
+  "version": "0.1.0",
+  "description": "Native Node.js runtime that executes the official RosikBall host headlessly",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run -c vitest.config.ts",
+    "test:watch": "vitest -c vitest.config.ts",
+    "smoke": "node --experimental-network-imports --no-warnings --import tsx/esm src/smoke.ts"
+  },
+  "dependencies": {
+    "@roamhq/wrtc": "^0.10.0",
+    "htmlparser2": "^12.0.0",
+    "ws": "^8.23.1",
+    "xhr2": "^0.2.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "@types/ws": "^8.18.1",
+    "tsx": "^4.19.0",
+    "typescript": "^6.0.3",
+    "vitest": "^5.1.2"
+  },
+  "engines": {
+    "node": ">=20.19.0"
+  }
+}
