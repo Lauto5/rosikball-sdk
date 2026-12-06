@@ -11,7 +11,9 @@
     "test": "vitest run -c vitest.config.ts",
     "test:integration": "RUN_ENGINE_INTEGRATION=1 NODE_OPTIONS=--experimental-network-imports vitest run -c vitest.config.ts tests/integration",
     "test:watch": "vitest -c vitest.config.ts",
-    "smoke": "node --experimental-network-imports --no-warnings --import tsx/esm src/smoke.ts"
+    "smoke": "node --experimental-network-imports --no-warnings --import tsx/esm src/smoke.ts",
+    "build": "tsc -p tsconfig.build.json",
+    "serve": "node --experimental-network-imports --no-warnings --import tsx/esm src/bin/engine-server.ts"
   },
   "dependencies": {
     "@roamhq/wrtc": "^0.10.0",
@@ -28,5 +30,27 @@
   },
   "engines": {
     "node": ">=20.19.0"
-  }
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./client": {
+      "types": "./dist/client/index.d.ts",
+      "import": "./dist/client/index.js"
+    },
+    "./protocol": {
+      "types": "./dist/protocol/rep/index.d.ts",
+      "import": "./dist/protocol/rep/index.js"
+    },
+    "./process": {
+      "types": "./dist/process/protocol.d.ts",
+      "import": "./dist/process/protocol.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist"
+  ]
 }

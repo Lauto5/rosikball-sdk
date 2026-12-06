@@ -36,6 +36,7 @@ export interface RepClientOptions {
   socketFactory?: RepClientSocketFactory;
   onSequenceGap?: (expected: number, received: number) => void;
   onProtocolError?: (error: RepError) => void;
+  onConnectionClosed?: (error: RepError) => void;
 }
 
 export interface RepEventMeta {
@@ -340,6 +341,7 @@ export class RepClient {
   private handleClosed(error: RepError): void {
     if (!this.socket && !this.connectedFlag && !this.pendingAuth) return;
     this.socket = null;
+    const wasConnected = this.connectedFlag;
     this.connectedFlag = false;
     this.failAuth(error);
     for (const [id, pending] of this.pending) {
@@ -347,6 +349,7 @@ export class RepClient {
       pending.reject(error);
       this.pending.delete(id);
     }
+    if (wasConnected) this.options.onConnectionClosed?.(error);
   }
 
   private failAuth(error: RepError): void {
