@@ -1,5 +1,9 @@
 import { RoomCreationError } from "../errors.js";
-import type { RosikBallHost, RosikRoom, RosikRoomConfiguration } from "../runtime/host/host.types.js";
+import type {
+  RosikBallHost,
+  RosikRoom,
+  RosikRoomConfiguration,
+} from "../runtime/host/host.types.js";
 import { RoomEventBridge } from "./eventBridge.js";
 import type { RoomRuntimeEvent } from "./events.js";
 
@@ -57,12 +61,18 @@ export class SingleRoomManager implements RoomManager {
     bridge?.detach();
     if (!room) return;
     try {
-      // Best-effort use of the official teardown path: it closes the script
-      // room, networking and headless driver together.
-      const internals = room as unknown as { game?: { _teardown?: () => void } };
-      internals.game?._teardown?.();
-      if (typeof room._close === "function") room._close();
-      else if (typeof room.stopGame === "function") room.stopGame();
+      if (this.host.closeRoom) {
+        await this.host.closeRoom();
+      } else {
+        // Best-effort use of the official teardown path: it closes the script
+        // room, networking and headless driver together.
+        const internals = room as unknown as {
+          game?: { _teardown?: () => void };
+        };
+        internals.game?._teardown?.();
+        if (typeof room._close === "function") room._close();
+        else if (typeof room.stopGame === "function") room.stopGame();
+      }
     } finally {
       await this.host.destroy();
     }

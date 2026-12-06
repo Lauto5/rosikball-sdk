@@ -1,6 +1,7 @@
 export type EngineErrorCode =
   | "RUNTIME_INITIALIZATION"
   | "HOST_LOADING"
+  | "CHROMIUM_RUNTIME"
   | "UNSUPPORTED_BROWSER_API"
   | "ROOM_CREATION"
   | "NETWORK_INITIALIZATION"
@@ -26,6 +27,12 @@ export class RuntimeInitializationError extends EngineError {
 export class HostLoadingError extends EngineError {
   public constructor(message: string, options?: { cause?: unknown }) {
     super("HOST_LOADING", message, options);
+  }
+}
+
+export class ChromiumRuntimeError extends EngineError {
+  public constructor(message: string, options?: { cause?: unknown }) {
+    super("CHROMIUM_RUNTIME", message, options);
   }
 }
 
