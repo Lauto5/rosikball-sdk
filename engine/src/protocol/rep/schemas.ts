@@ -3,12 +3,23 @@ import {
   REP_PROTOCOL,
   REP_VERSION,
   type RepAuthRequest,
+  type RepAnnouncementOptions,
   type RepClientIncomingMessage,
   type RepErrorPayload,
   type RepIncomingMessage,
   type RepMessage,
+  type RepPlayerTeam,
   type RepRequest,
+  type RepRoomAnnouncementParams,
+  type RepRoomChatParams,
   type RepRoomCreateParams,
+  type RepRoomKickPlayerParams,
+  type RepRoomPauseParams,
+  type RepRoomPlayerParams,
+  type RepRoomScoreLimitParams,
+  type RepRoomSetPlayerAdminParams,
+  type RepRoomSetPlayerTeamParams,
+  type RepRoomTimeLimitParams,
 } from "./messages.js";
 
 const MAX_ID_LENGTH = 128;
@@ -181,6 +192,217 @@ export function parseRoomCreateParams(value: unknown): RepRoomCreateParams {
     ...(password !== undefined ? { password } : {}),
     ...(isPublic !== undefined ? { public: isPublic } : {}),
   };
+}
+
+const MAX_PLAYER_ID_LENGTH = 128;
+const MAX_MESSAGE_LENGTH = 1_000;
+const MAX_REASON_LENGTH = 100;
+const MAX_COLOR_LENGTH = 32;
+const MAX_PAUSE_BY_LENGTH = 20;
+const PLAYER_TEAMS = new Set<RepPlayerTeam>(["red", "blue", "spec"]);
+const ANNOUNCEMENT_TYPES = new Set<string>(["info", "success", "warning", "error"]);
+
+function requireRecord(value: unknown, method: string): Record<string, unknown> {
+  if (!isRecord(value)) {
+    throw new RepError("INVALID_PARAMS", `${method} params must be an object.`);
+  }
+  return value;
+}
+
+function rejectUnknownKeys(value: Record<string, unknown>, allowed: Set<string>, method: string): void {
+  for (const key of Object.keys(value)) {
+    if (!allowed.has(key)) {
+      throw new RepError("INVALID_PARAMS", `Unknown ${method} parameter: ${key}.`);
+    }
+  }
+}
+
+function readPlayerId(value: unknown, field = "playerId"): string {
+  if (typeof value !== "string" || value.length === 0 || value.length > MAX_PLAYER_ID_LENGTH) {
+    throw new RepError(
+      "INVALID_PARAMS",
+      `${field} must be a non-empty string (max ${MAX_PLAYER_ID_LENGTH} characters).`,
+    );
+  }
+  return value;
+}
+
+function readOptionalTargetId(value: unknown): string | null | undefined {
+  if (value === undefined || value === null) return value;
+  return readPlayerId(value, "targetId");
+}
+
+function readMessage(value: unknown): string {
+  if (
+    typeof value !== "string" ||
+    value.trim().length === 0 ||
+    value.length > MAX_MESSAGE_LENGTH ||
+    value.includes("\u0000")
+  ) {
+    throw new RepError(
+      "INVALID_PARAMS",
+      `message must be a non-empty string without NUL characters (max ${MAX_MESSAGE_LENGTH} characters).`,
+    );
+  }
+  return value;
+}
+
+function readAnnouncementOptions(value: unknown): RepAnnouncementOptions | undefined {
+  if (value === undefined) return undefined;
+  const record = requireRecord(value, "room.sendAnnouncement");
+  rejectUnknownKeys(record, new Set(["color", "bold", "type", "line"]), "room.sendAnnouncement");
+
+  const color = record.color;
+  if (
+    color !== undefined &&
+    (typeof color !== "string" || color.length === 0 || color.length > MAX_COLOR_LENGTH)
+  ) {
+    throw new RepError(
+      "INVALID_PARAMS",
+      `options.color must be a non-empty string (max ${MAX_COLOR_LENGTH} characters).`,
+    );
+  }
+
+  const bold = record.bold;
+  if (bold !== undefined && typeof bold !== "boolean") {
+    throw new RepError("INVALID_PARAMS", "options.bold must be a boolean.");
+  }
+
+  const type = record.type;
+  if (type !== undefined && (typeof type !== "string" || !ANNOUNCEMENT_TYPES.has(type))) {
+    throw new RepError("INVALID_PARAMS", "options.type must be info, success, warning or error.");
+  }
+
+  const line = record.line;
+  if (line !== undefined && typeof line !== "boolean") {
+    throw new RepError("INVALID_PARAMS", "options.line must be a boolean.");
+  }
+
+  return {
+    ...(color !== undefined ? { color } : {}),
+    ...(bold !== undefined ? { bold } : {}),
+    ...(type !== undefined ? { type: type as RepAnnouncementOptions["type"] } : {}),
+    ...(line !== undefined ? { line } : {}),
+  };
+}
+
+export function parseRoomAnnouncementParams(value: unknown): RepRoomAnnouncementParams {
+  const record = requireRecord(value, "room.sendAnnouncement");
+  rejectUnknownKeys(record, new Set(["message", "targetId", "options"]), "room.sendAnnouncement");
+  const targetId = readOptionalTargetId(record.targetId);
+  const options = readAnnouncementOptions(record.options);
+  return {
+    message: readMessage(record.message),
+    ...(targetId !== undefined ? { targetId } : {}),
+    ...(options !== undefined ? { options } : {}),
+  };
+}
+
+export function parseRoomChatParams(value: unknown): RepRoomChatParams {
+  const record = requireRecord(value, "room.sendChat");
+  rejectUnknownKeys(record, new Set(["message", "targetId"]), "room.sendChat");
+  const targetId = readOptionalTargetId(record.targetId);
+  return {
+    message: readMessage(record.message),
+    ...(targetId !== undefined ? { targetId } : {}),
+  };
+}
+
+export function parseRoomSetPlayerTeamParams(value: unknown): RepRoomSetPlayerTeamParams {
+  const record = requireRecord(value, "room.setPlayerTeam");
+  rejectUnknownKeys(record, new Set(["playerId", "team"]), "room.setPlayerTeam");
+  const team = record.team;
+  if (typeof team !== "string" || !PLAYER_TEAMS.has(team as RepPlayerTeam)) {
+    throw new RepError("INVALID_PARAMS", "team must be red, blue or spec.");
+  }
+  return { playerId: readPlayerId(record.playerId), team: team as RepPlayerTeam };
+}
+
+export function parseRoomSetPlayerAdminParams(value: unknown): RepRoomSetPlayerAdminParams {
+  const record = requireRecord(value, "room.setPlayerAdmin");
+  rejectUnknownKeys(record, new Set(["playerId", "admin"]), "room.setPlayerAdmin");
+  if (typeof record.admin !== "boolean") {
+    throw new RepError("INVALID_PARAMS", "admin must be a boolean.");
+  }
+  return { playerId: readPlayerId(record.playerId), admin: record.admin };
+}
+
+export function parseRoomKickPlayerParams(value: unknown): RepRoomKickPlayerParams {
+  const record = requireRecord(value, "room.kickPlayer");
+  rejectUnknownKeys(record, new Set(["playerId", "reason", "ban"]), "room.kickPlayer");
+  const reason = record.reason;
+  if (
+    reason !== undefined &&
+    (typeof reason !== "string" || reason.length > MAX_REASON_LENGTH || reason.includes("\u0000"))
+  ) {
+    throw new RepError(
+      "INVALID_PARAMS",
+      `reason must be a string without NUL characters (max ${MAX_REASON_LENGTH} characters).`,
+    );
+  }
+  const ban = record.ban;
+  if (ban !== undefined && typeof ban !== "boolean") {
+    throw new RepError("INVALID_PARAMS", "ban must be a boolean.");
+  }
+  return {
+    playerId: readPlayerId(record.playerId),
+    ...(reason !== undefined ? { reason } : {}),
+    ...(ban !== undefined ? { ban } : {}),
+  };
+}
+
+export function parseRoomPlayerParams(value: unknown, method: string): RepRoomPlayerParams {
+  const record = requireRecord(value, method);
+  rejectUnknownKeys(record, new Set(["playerId"]), method);
+  return { playerId: readPlayerId(record.playerId) };
+}
+
+export function parseRoomPauseParams(value: unknown): RepRoomPauseParams {
+  const record = value === undefined ? {} : requireRecord(value, "room.pauseGame");
+  rejectUnknownKeys(record, new Set(["paused", "by"]), "room.pauseGame");
+  const paused = record.paused;
+  if (paused !== undefined && typeof paused !== "boolean") {
+    throw new RepError("INVALID_PARAMS", "paused must be a boolean.");
+  }
+  const by = record.by;
+  if (
+    by !== undefined &&
+    (typeof by !== "string" || by.length === 0 || by.length > MAX_PAUSE_BY_LENGTH || by.includes("\u0000"))
+  ) {
+    throw new RepError(
+      "INVALID_PARAMS",
+      `by must be a non-empty string without NUL characters (max ${MAX_PAUSE_BY_LENGTH} characters).`,
+    );
+  }
+  return {
+    ...(paused !== undefined ? { paused } : {}),
+    ...(by !== undefined ? { by } : {}),
+  };
+}
+
+function readLimit(value: unknown, field: string): number {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > 99) {
+    throw new RepError("INVALID_PARAMS", `${field} must be an integer between 0 and 99.`);
+  }
+  return value;
+}
+
+export function parseRoomTimeLimitParams(value: unknown): RepRoomTimeLimitParams {
+  const record = requireRecord(value, "room.setTimeLimit");
+  rejectUnknownKeys(record, new Set(["minutes"]), "room.setTimeLimit");
+  return { minutes: readLimit(record.minutes, "minutes") };
+}
+
+export function parseRoomScoreLimitParams(value: unknown): RepRoomScoreLimitParams {
+  const record = requireRecord(value, "room.setScoreLimit");
+  rejectUnknownKeys(record, new Set(["goals"]), "room.setScoreLimit");
+  return { goals: readLimit(record.goals, "goals") };
+}
+
+export function parseNoParams(value: unknown, method: string): void {
+  if (value === undefined) return;
+  const record = requireRecord(value, method);
+  rejectUnknownKeys(record, new Set(), method);
 }
 
 export function parseRepClientIncoming(value: unknown): RepParseResult<RepClientIncomingMessage> {

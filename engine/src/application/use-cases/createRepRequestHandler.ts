@@ -1,7 +1,17 @@
 import {
   createRepErrorResponse,
   createRepResponse,
+  parseNoParams,
+  parseRoomAnnouncementParams,
+  parseRoomChatParams,
   parseRoomCreateParams,
+  parseRoomKickPlayerParams,
+  parseRoomPauseParams,
+  parseRoomPlayerParams,
+  parseRoomScoreLimitParams,
+  parseRoomSetPlayerAdminParams,
+  parseRoomSetPlayerTeamParams,
+  parseRoomTimeLimitParams,
   RepError,
   type RepRequest,
   type RepResponse,
@@ -47,6 +57,30 @@ export class RepRequestHandler {
         await this.operations.closeRoom();
         return { closed: true };
       }],
+      ["room.sendAnnouncement", (params) =>
+        this.operations.sendAnnouncement(parseRoomAnnouncementParams(params))],
+      ["room.sendChat", (params) => this.operations.sendChat(parseRoomChatParams(params))],
+      ["room.setPlayerTeam", (params) =>
+        this.operations.setPlayerTeam(parseRoomSetPlayerTeamParams(params))],
+      ["room.setPlayerAdmin", (params) =>
+        this.operations.setPlayerAdmin(parseRoomSetPlayerAdminParams(params))],
+      ["room.kickPlayer", (params) =>
+        this.operations.kickPlayer(parseRoomKickPlayerParams(params))],
+      ["room.clearBan", (params) =>
+        this.operations.clearBan(parseRoomPlayerParams(params, "room.clearBan"))],
+      ["room.startGame", (params) => {
+        parseNoParams(params, "room.startGame");
+        return this.operations.startGame();
+      }],
+      ["room.stopGame", (params) => {
+        parseNoParams(params, "room.stopGame");
+        return this.operations.stopGame();
+      }],
+      ["room.pauseGame", (params) => this.operations.pauseGame(parseRoomPauseParams(params))],
+      ["room.setTimeLimit", (params) =>
+        this.operations.setTimeLimit(parseRoomTimeLimitParams(params))],
+      ["room.setScoreLimit", (params) =>
+        this.operations.setScoreLimit(parseRoomScoreLimitParams(params))],
     ]);
   }
 

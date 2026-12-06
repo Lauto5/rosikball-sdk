@@ -5,6 +5,19 @@ import {
   type RepEngineOperations,
 } from "./application/index.js";
 import { readPlayers, readRoomInfo, type PlayerSnapshot, type RoomInfo } from "./room/snapshots.js";
+import {
+  RepError,
+  type RepRoomActionResult,
+  type RepRoomAnnouncementParams,
+  type RepRoomChatParams,
+  type RepRoomKickPlayerParams,
+  type RepRoomPauseParams,
+  type RepRoomPlayerParams,
+  type RepRoomScoreLimitParams,
+  type RepRoomSetPlayerAdminParams,
+  type RepRoomSetPlayerTeamParams,
+  type RepRoomTimeLimitParams,
+} from "./protocol/rep/index.js";
 import { HeadlessEnvironment, type HeadlessEnvironmentConfig } from "./runtime/environment/HeadlessEnvironment.js";
 import { loadRosikBallHost } from "./runtime/host/loadHost.js";
 import type { RosikBallHost, RosikRoom, RosikRoomConfiguration } from "./runtime/host/host.types.js";
@@ -126,6 +139,77 @@ export class RosikBallEngine {
     return this.rooms?.getRoom() ?? null;
   }
 
+  public async sendAnnouncement(params: RepRoomAnnouncementParams): Promise<RepRoomActionResult> {
+    const room = this.requireRoomForControl();
+    if (params.targetId != null) this.requirePlayer(room, params.targetId);
+    const method = this.requireRoomMethod(room, "sendAnnouncement");
+    return this.toActionResult(method(params.message, params.targetId ?? null, params.options ?? {}));
+  }
+
+  public async sendChat(params: RepRoomChatParams): Promise<RepRoomActionResult> {
+    const room = this.requireRoomForControl();
+    if (params.targetId != null) this.requirePlayer(room, params.targetId);
+    const method = this.requireRoomMethod(room, "sendChat");
+    return this.toActionResult(method(params.message, params.targetId ?? null));
+  }
+
+  public async setPlayerTeam(params: RepRoomSetPlayerTeamParams): Promise<RepRoomActionResult> {
+    const room = this.requireRoomForControl();
+    this.requirePlayer(room, params.playerId);
+    const method = this.requireRoomMethod(room, "setPlayerTeam");
+    return this.toActionResult(method(params.playerId, params.team));
+  }
+
+  public async setPlayerAdmin(params: RepRoomSetPlayerAdminParams): Promise<RepRoomActionResult> {
+    const room = this.requireRoomForControl();
+    this.requirePlayer(room, params.playerId);
+    const method = this.requireRoomMethod(room, "setPlayerAdmin");
+    return this.toActionResult(method(params.playerId, params.admin));
+  }
+
+  public async kickPlayer(params: RepRoomKickPlayerParams): Promise<RepRoomActionResult> {
+    const room = this.requireRoomForControl();
+    this.requirePlayer(room, params.playerId);
+    const method = this.requireRoomMethod(room, "kickPlayer");
+    return this.toActionResult(method(params.playerId, params.reason ?? "", params.ban ?? false));
+  }
+
+  public async clearBan(params: RepRoomPlayerParams): Promise<RepRoomActionResult> {
+    const room = this.requireRoomForControl();
+    const method = this.requireRoomMethod(room, "clearBan");
+    return this.toActionResult(method(params.playerId));
+  }
+
+  public async startGame(): Promise<RepRoomActionResult> {
+    const room = this.requireRoomForControl();
+    const method = this.requireRoomMethod(room, "startGame");
+    return this.toActionResult(method());
+  }
+
+  public async stopGame(): Promise<RepRoomActionResult> {
+    const room = this.requireRoomForControl();
+    const method = this.requireRoomMethod(room, "stopGame");
+    return this.toActionResult(method());
+  }
+
+  public async pauseGame(params: RepRoomPauseParams): Promise<RepRoomActionResult> {
+    const room = this.requireRoomForControl();
+    const method = this.requireRoomMethod(room, "pauseGame");
+    return this.toActionResult(method(params.paused ?? true, params.by ?? null));
+  }
+
+  public async setTimeLimit(params: RepRoomTimeLimitParams): Promise<RepRoomActionResult> {
+    const room = this.requireRoomForControl();
+    const method = this.requireRoomMethod(room, "setTimeLimit");
+    return this.toActionResult(method(params.minutes));
+  }
+
+  public async setScoreLimit(params: RepRoomScoreLimitParams): Promise<RepRoomActionResult> {
+    const room = this.requireRoomForControl();
+    const method = this.requireRoomMethod(room, "setScoreLimit");
+    return this.toActionResult(method(params.goals));
+  }
+
   public async startRepServer(options: EngineRepServerOptions = {}): Promise<RepServerInfo> {
     if (this.state !== "READY" && this.state !== "RUNNING") {
       throw new RepServerError(`Cannot start the REP server from state ${this.state}.`);
@@ -146,6 +230,17 @@ export class RosikBallEngine {
         });
       },
       closeRoom: () => this.closeRoom(),
+      sendAnnouncement: (params) => this.sendAnnouncement(params),
+      sendChat: (params) => this.sendChat(params),
+      setPlayerTeam: (params) => this.setPlayerTeam(params),
+      setPlayerAdmin: (params) => this.setPlayerAdmin(params),
+      kickPlayer: (params) => this.kickPlayer(params),
+      clearBan: (params) => this.clearBan(params),
+      startGame: () => this.startGame(),
+      stopGame: () => this.stopGame(),
+      pauseGame: (params) => this.pauseGame(params),
+      setTimeLimit: (params) => this.setTimeLimit(params),
+      setScoreLimit: (params) => this.setScoreLimit(params),
     };
     const rooms = this.rooms;
     const server = new RepWebSocketServer({
@@ -206,6 +301,39 @@ export class RosikBallEngine {
     if (failure) {
       throw new RuntimeShutdownError("Failed to shut down the RosikBall engine cleanly.", { cause: failure });
     }
+  }
+
+  private requireRoomForControl(): RosikRoom {
+    const room = this.getRoom();
+    if (!room) throw new RepError("ROOM_NOT_FOUND", "There is no active room.");
+    return room;
+  }
+
+  private requirePlayer(room: RosikRoom, playerId: string): void {
+    const player = readPlayers(room).find((candidate) => candidate.id === playerId);
+    if (!player) {
+      throw new RepError("PLAYER_NOT_FOUND", `Player "${playerId}" is not in this room.`, {
+        details: { playerId },
+      });
+    }
+  }
+
+  private requireRoomMethod<K extends keyof RosikRoom>(
+    room: RosikRoom,
+    name: K,
+  ): NonNullable<RosikRoom[K]> {
+    const method = room[name];
+    if (typeof method !== "function") {
+      throw new RepError(
+        "UNSUPPORTED_OPERATION",
+        `This RosikBall host does not support the "${String(name)}" room operation.`,
+      );
+    }
+    return (method as (...args: unknown[]) => unknown).bind(room) as NonNullable<RosikRoom[K]>;
+  }
+
+  private toActionResult(result: unknown): RepRoomActionResult {
+    return { queued: result !== false };
   }
 
   private async safeRollback(): Promise<void> {

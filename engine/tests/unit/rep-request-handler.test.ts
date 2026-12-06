@@ -32,6 +32,17 @@ function operations(overrides: Partial<RepEngineOperations> = {}): RepEngineOper
     getPlayers: () => players,
     createRoom: vi.fn(async () => undefined),
     closeRoom: vi.fn(async () => undefined),
+    sendAnnouncement: vi.fn(async () => ({ queued: true })),
+    sendChat: vi.fn(async () => ({ queued: true })),
+    setPlayerTeam: vi.fn(async () => ({ queued: true })),
+    setPlayerAdmin: vi.fn(async () => ({ queued: true })),
+    kickPlayer: vi.fn(async () => ({ queued: true })),
+    clearBan: vi.fn(async () => ({ queued: true })),
+    startGame: vi.fn(async () => ({ queued: true })),
+    stopGame: vi.fn(async () => ({ queued: true })),
+    pauseGame: vi.fn(async () => ({ queued: true })),
+    setTimeLimit: vi.fn(async () => ({ queued: true })),
+    setScoreLimit: vi.fn(async () => ({ queued: true })),
     ...overrides,
   };
 }
@@ -108,6 +119,94 @@ describe("RepRequestHandler", () => {
     const empty = new RepRequestHandler(operations({ getRoomInfo: () => null, closeRoom }));
     expect((await empty.handle(request("room.close"))).result).toEqual({ closed: false });
     expect(closeRoom).toHaveBeenCalledTimes(1);
+  });
+
+  it("dispatches validated room control operations", async () => {
+    const sendAnnouncement = vi.fn(async () => ({ queued: true }));
+    const setPlayerTeam = vi.fn(async () => ({ queued: true }));
+    const setPlayerAdmin = vi.fn(async () => ({ queued: true }));
+    const kickPlayer = vi.fn(async () => ({ queued: true }));
+    const clearBan = vi.fn(async () => ({ queued: true }));
+    const startGame = vi.fn(async () => ({ queued: true }));
+    const stopGame = vi.fn(async () => ({ queued: true }));
+    const pauseGame = vi.fn(async () => ({ queued: false }));
+    const setTimeLimit = vi.fn(async () => ({ queued: true }));
+    const setScoreLimit = vi.fn(async () => ({ queued: true }));
+    const handler = new RepRequestHandler(
+      operations({
+        sendAnnouncement,
+        setPlayerTeam,
+        setPlayerAdmin,
+        kickPlayer,
+        clearBan,
+        startGame,
+        stopGame,
+        pauseGame,
+        setTimeLimit,
+        setScoreLimit,
+      }),
+    );
+
+    await expect(
+      handler.handle(
+        request("room.sendAnnouncement", {
+          message: "Welcome",
+          targetId: "p1",
+          options: { color: "#ffd166", bold: true, type: "info", line: false },
+        }),
+      ),
+    ).resolves.toMatchObject({ ok: true, result: { queued: true } });
+    expect(sendAnnouncement).toHaveBeenCalledWith({
+      message: "Welcome",
+      targetId: "p1",
+      options: { color: "#ffd166", bold: true, type: "info", line: false },
+    });
+
+    await expect(
+      handler.handle(request("room.setPlayerTeam", { playerId: "p1", team: "blue" })),
+    ).resolves.toMatchObject({ ok: true, result: { queued: true } });
+    await expect(
+      handler.handle(request("room.setPlayerAdmin", { playerId: "p1", admin: false })),
+    ).resolves.toMatchObject({ ok: true });
+    await expect(
+      handler.handle(request("room.kickPlayer", { playerId: "p1", reason: "spam", ban: true })),
+    ).resolves.toMatchObject({ ok: true });
+    await expect(handler.handle(request("room.clearBan", { playerId: "p1" }))).resolves.toMatchObject({
+      ok: true,
+    });
+    await expect(handler.handle(request("room.startGame"))).resolves.toMatchObject({ ok: true });
+    await expect(handler.handle(request("room.stopGame", {}))).resolves.toMatchObject({ ok: true });
+    await expect(
+      handler.handle(request("room.pauseGame", { paused: false, by: "Host" })),
+    ).resolves.toEqual(expect.objectContaining({ ok: true, result: { queued: false } }));
+    await expect(handler.handle(request("room.setTimeLimit", { minutes: 5 }))).resolves.toMatchObject({
+      ok: true,
+    });
+    await expect(handler.handle(request("room.setScoreLimit", { goals: 3 }))).resolves.toMatchObject({
+      ok: true,
+    });
+  });
+
+  it("rejects invalid room control parameters", async () => {
+    const handler = new RepRequestHandler(operations());
+    const cases: Array<[string, unknown]> = [
+      ["room.sendAnnouncement", { message: "" }],
+      ["room.sendAnnouncement", { message: "Hi", options: { type: "fatal" } }],
+      ["room.sendChat", { message: "Hi", targetId: "" }],
+      ["room.setPlayerTeam", { playerId: "p1", team: "green" }],
+      ["room.setPlayerAdmin", { playerId: "p1", admin: "yes" }],
+      ["room.kickPlayer", { playerId: "p1", reason: "x".repeat(101) }],
+      ["room.pauseGame", { paused: "yes" }],
+      ["room.setTimeLimit", { minutes: 100 }],
+      ["room.setScoreLimit", { goals: 1.5 }],
+      ["room.startGame", { extra: true }],
+    ];
+
+    for (const [method, params] of cases) {
+      const response = await handler.handle(request(method, params));
+      expect(response.ok).toBe(false);
+      expect(response.error).toMatchObject({ code: "INVALID_PARAMS" });
+    }
   });
 
   it("rejects unknown methods", async () => {

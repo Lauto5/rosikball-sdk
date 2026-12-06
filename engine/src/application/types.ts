@@ -1,5 +1,17 @@
 import type { EngineState } from "../Engine.js";
-import type { RepRoomCreateParams } from "../protocol/rep/messages.js";
+import type {
+  RepRoomAnnouncementParams,
+  RepRoomActionResult,
+  RepRoomChatParams,
+  RepRoomCreateParams,
+  RepRoomKickPlayerParams,
+  RepRoomPauseParams,
+  RepRoomPlayerParams,
+  RepRoomScoreLimitParams,
+  RepRoomSetPlayerAdminParams,
+  RepRoomSetPlayerTeamParams,
+  RepRoomTimeLimitParams,
+} from "../protocol/rep/messages.js";
 import type { PlayerSnapshot, RoomInfo } from "../room/snapshots.js";
 
 export interface EngineStatus {
@@ -24,4 +36,15 @@ export interface RepEngineOperations {
   getPlayers(): PlayerSnapshot[] | null;
   createRoom(config: RepRoomCreateParams): Promise<void>;
   closeRoom(): Promise<void>;
+  sendAnnouncement(params: RepRoomAnnouncementParams): Promise<RepRoomActionResult>;
+  sendChat(params: RepRoomChatParams): Promise<RepRoomActionResult>;
+  setPlayerTeam(params: RepRoomSetPlayerTeamParams): Promise<RepRoomActionResult>;
+  setPlayerAdmin(params: RepRoomSetPlayerAdminParams): Promise<RepRoomActionResult>;
+  kickPlayer(params: RepRoomKickPlayerParams): Promise<RepRoomActionResult>;
+  clearBan(params: RepRoomPlayerParams): Promise<RepRoomActionResult>;
+  startGame(): Promise<RepRoomActionResult>;
+  stopGame(): Promise<RepRoomActionResult>;
+  pauseGame(params: RepRoomPauseParams): Promise<RepRoomActionResult>;
+  setTimeLimit(params: RepRoomTimeLimitParams): Promise<RepRoomActionResult>;
+  setScoreLimit(params: RepRoomScoreLimitParams): Promise<RepRoomActionResult>;
 }
