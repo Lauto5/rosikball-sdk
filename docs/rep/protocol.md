@@ -115,11 +115,34 @@ Error response:
 | --- | --- |
 | `engine.ping` | `{ "pong": true, "timestamp": <ms> }` |
 | `engine.getStatus` | `{ state, roomCreated, connected }` |
+| `room.create` | `{ roomCode, roomLink, gameRunning, playerCount }` for the new room |
 | `room.getInfo` | `{ roomCode, roomLink, gameRunning, playerCount }` |
 | `room.getPlayers` | `PlayerSnapshot[]` |
 | `room.close` | `{ "closed": boolean }`; idempotent, `false` when no room exists |
 
 `engine.getStatus.state` is one of `STOPPED`, `STARTING`, `READY`, `RUNNING`, `STOPPING`. `connected` means the official room has published a join link.
+
+### `room.create`
+
+Creates the single room owned by the engine. Only the configuration verified against the official host is accepted:
+
+```json
+{
+  "roomName": "My room",
+  "maxPlayers": 16,
+  "password": "optional",
+  "public": false
+}
+```
+
+| Field | Rules |
+| --- | --- |
+| `roomName` | Required non-empty string, max 32 characters (trimmed). |
+| `maxPlayers` | Optional integer from 2 to 64. The engine clamps against the official lobby limit. |
+| `password` | Optional string, max 32 characters. |
+| `public` | Optional boolean. |
+
+Unknown fields are rejected with `INVALID_PARAMS`. A second creation returns `ROOM_ALREADY_EXISTS`. The returned `roomLink` can be `null` until the official host publishes it; the public SDK waits for the link before returning its `Room` handle.
 
 `PlayerSnapshot` is a plain serializable copy; live host objects are never exposed:
 
@@ -178,6 +201,7 @@ Implemented events (verified against the official `room-script.mjs` callbacks):
 | `INVALID_PARAMS` | Parameters do not match the method contract. |
 | `ENGINE_NOT_READY` | The requested operation is unavailable in the current lifecycle state. |
 | `ROOM_NOT_FOUND` | No active room. |
+| `ROOM_ALREADY_EXISTS` | `room.create` was called while the engine already owns a room. |
 | `INTERNAL_ERROR` | Unexpected engine failure; internal details are not exposed. |
 | `MESSAGE_TOO_LARGE` | Message exceeds the transport limit. |
 | `NOT_CONNECTED` | Client-side: request attempted while disconnected. |
