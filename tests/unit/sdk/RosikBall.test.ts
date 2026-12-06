@@ -5,9 +5,12 @@ import {
   EngineRequestError,
   EngineStartupError,
   InvalidRoomConfigError,
+  PlayerNotFoundError,
   RoomClosedError,
   RoomCreationError,
+  RoomOperationError,
   SdkStateError,
+  UnsupportedOperationError,
 } from "../../../src/domain/errors/SdkError";
 import { RosikBall } from "../../../src/sdk/RosikBall";
 import { FakeConnection, FakeProcessManager, PLAYER } from "./fakes";
@@ -175,6 +178,88 @@ describe("RosikBall", () => {
 
     await expect(room.getInfo()).resolves.toMatchObject({ roomCode: "ABC123", playerCount: 0 });
     await expect(room.getPlayers()).resolves.toEqual([PLAYER]);
+  });
+
+  it("sends room control operations with validated params", async () => {
+    const { sdk, connection } = createSdk();
+    const room = await sdk.createRoom({ name: "Room" });
+
+    await expect(room.sendAnnouncement("Welcome", "p1", { color: "#ffd166", bold: true })).resolves.toBe(
+      true,
+    );
+    await expect(room.sendChat("Hello")).resolves.toBe(true);
+    await expect(room.setPlayerTeam("p1", "blue")).resolves.toBe(true);
+    await expect(room.setPlayerAdmin("p1", true)).resolves.toBe(true);
+    await expect(room.kickPlayer("p1", "spam", true)).resolves.toBe(true);
+    await expect(room.clearBan("p1")).resolves.toBe(true);
+    await expect(room.startGame()).resolves.toBe(true);
+    await expect(room.stopGame()).resolves.toBe(true);
+    await expect(room.pauseGame(false, "Host")).resolves.toBe(true);
+    await expect(room.setTimeLimit(5)).resolves.toBe(true);
+    await expect(room.setScoreLimit(3)).resolves.toBe(true);
+
+    expect(connection.requests.slice(-11).map((request) => [request.method, request.params])).toEqual([
+      ["room.sendAnnouncement", { message: "Welcome", targetId: "p1", options: { color: "#ffd166", bold: true } }],
+      ["room.sendChat", { message: "Hello" }],
+      ["room.setPlayerTeam", { playerId: "p1", team: "blue" }],
+      ["room.setPlayerAdmin", { playerId: "p1", admin: true }],
+      ["room.kickPlayer", { playerId: "p1", reason: "spam", ban: true }],
+      ["room.clearBan", { playerId: "p1" }],
+      ["room.startGame", undefined],
+      ["room.stopGame", undefined],
+      ["room.pauseGame", { paused: false, by: "Host" }],
+      ["room.setTimeLimit", { minutes: 5 }],
+      ["room.setScoreLimit", { goals: 3 }],
+    ]);
+
+    connection.setResponse("room.pauseGame", () => ({ queued: false }));
+    await expect(room.pauseGame(true)).resolves.toBe(false);
+  });
+
+  it("translates room control errors into public errors", async () => {
+    const { sdk, connection } = createSdk();
+    const room = await sdk.createRoom({ name: "Room" });
+
+    connection.setResponse("room.setPlayerTeam", () => {
+      throw new EngineRequestError("missing", { repCode: "PLAYER_NOT_FOUND" });
+    });
+    const missing = room.setPlayerTeam("ghost", "red");
+    await expect(missing).rejects.toBeInstanceOf(PlayerNotFoundError);
+    await expect(missing).rejects.toMatchObject({ code: "PLAYER_NOT_FOUND", playerId: "ghost" });
+
+    connection.setResponse("room.startGame", () => {
+      throw new EngineRequestError("rejected", { repCode: "ROOM_ACTION_REJECTED" });
+    });
+    await expect(room.startGame()).rejects.toBeInstanceOf(RoomOperationError);
+
+    connection.setResponse("room.stopGame", () => {
+      throw new EngineRequestError("unsupported", { repCode: "UNSUPPORTED_OPERATION" });
+    });
+    await expect(room.stopGame()).rejects.toBeInstanceOf(UnsupportedOperationError);
+  });
+
+  it("maps additional host events to typed room events", async () => {
+    const { sdk, connection } = createSdk();
+    const room = await sdk.createRoom({ name: "Room" });
+    const teamChanges: Array<string> = [];
+    const adminChanges: Array<boolean> = [];
+    const pauses: Array<string | null> = [];
+    const unpauses: Array<string | null> = [];
+
+    room.on("playerTeamChange", (event) => teamChanges.push(event.byPlayer?.name ?? "host"));
+    room.on("playerAdminChange", (event) => adminChanges.push(event.player.admin));
+    room.on("gamePause", (event) => pauses.push(event.player?.name ?? null));
+    room.on("gameUnpause", (event) => unpauses.push(event.player?.name ?? null));
+
+    connection.emit("room.playerTeamChange", { player: PLAYER, byPlayer: null });
+    connection.emit("room.playerAdminChange", { player: { ...PLAYER, admin: true }, byPlayer: PLAYER });
+    connection.emit("room.gamePause", { player: PLAYER });
+    connection.emit("room.gameUnpause", { player: null });
+
+    expect(teamChanges).toEqual(["host"]);
+    expect(adminChanges).toEqual([true]);
+    expect(pauses).toEqual(["Alice"]);
+    expect(unpauses).toEqual([null]);
   });
 
   it("closes the room and reuses the engine for the next room", async () => {

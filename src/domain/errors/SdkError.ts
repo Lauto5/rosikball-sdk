@@ -5,6 +5,9 @@ export type SdkErrorCode =
   | "ENGINE_REQUEST"
   | "ROOM_CREATION"
   | "ROOM_CLOSED"
+  | "ROOM_OPERATION"
+  | "PLAYER_NOT_FOUND"
+  | "UNSUPPORTED_OPERATION"
   | "INVALID_ROOM_CONFIG"
   | "SDK_STATE";
 
@@ -58,6 +61,27 @@ export class RoomCreationError extends RosikBallError {
 export class RoomClosedError extends RosikBallError {
   public constructor(message = "The room is closed.", options?: SdkErrorOptions) {
     super("ROOM_CLOSED", message, options);
+  }
+}
+
+export class PlayerNotFoundError extends RosikBallError {
+  public readonly playerId: string;
+
+  public constructor(playerId: string, options?: SdkErrorOptions) {
+    super("PLAYER_NOT_FOUND", `Player "${playerId}" is not in this room.`, options);
+    this.playerId = playerId;
+  }
+}
+
+export class RoomOperationError extends RosikBallError {
+  public constructor(message: string, options?: SdkErrorOptions) {
+    super("ROOM_OPERATION", message, options);
+  }
+}
+
+export class UnsupportedOperationError extends RosikBallError {
+  public constructor(message: string, options?: SdkErrorOptions) {
+    super("UNSUPPORTED_OPERATION", message, options);
   }
 }
 
