@@ -2,11 +2,13 @@
 
 Native Node.js runtime that executes the **official** RosikBall host without a browser, Chromium, Puppeteer, Playwright, or Selenium. It provides the minimum browser-compatible environment required by the official PlayCanvas application and exposes a small lifecycle/room API.
 
-This package is intentionally independent from the public SDK. The REP protocol and SDK communication are **not** implemented here.
+This package is intentionally independent from the public SDK. It also contains the REP v1 server and a reusable `RepClient` for local communication.
 
 ## Status
 
-Engine bootstrap (spec `.opencode/steps/2.md`). Native Node.js execution and real WebRTC room creation were proven in the research PoC; this package ports that harness into TypeScript. It is an MVP, not production-ready.
+Engine bootstrap + REP vertical slice (specs `.opencode/steps/2.md` and `.opencode/steps/3.md`). Native Node.js execution, real WebRTC room creation, authenticated local WebSocket transport, typed requests and real room events are implemented. It is an MVP, not production-ready.
+
+See [`docs/rep/protocol.md`](../docs/rep/protocol.md) for the full REP contract.
 
 ## Requirements
 
@@ -51,6 +53,30 @@ await engine.close();
 
 Lifecycle: `STOPPED → STARTING → READY → RUNNING → STOPPING → STOPPED`.
 
+### REP server and client
+
+```ts
+import { RosikBallEngine, RepClient } from "@rosikball/engine";
+
+const engine = new RosikBallEngine({ search: "?headless=1" });
+await engine.initialize();
+
+const server = await engine.startRepServer(); // ws://127.0.0.1:<port> + token
+await engine.createRoom({ roomName: "My room", public: false });
+
+const client = new RepClient({ url: server.url, token: server.token });
+await client.connect();
+
+const status = await client.request("engine.getStatus");
+const players = await client.request("room.getPlayers");
+client.on("room.playerJoin", (player, meta) => console.log(meta.sequence, player));
+
+await client.disconnect();
+await engine.close();
+```
+
+The server binds only to `127.0.0.1`, authenticates the first message with a per-instance random token, requires authentication before requests, enforces message-size limits and heartbeat, and broadcasts verified official room events (`room.playerJoin`, `room.playerLeave`, `room.gameStart`, `room.gameStop`).
+
 ## How it works
 
 1. `HeadlessEnvironment` installs the browser globals the host reads (`window`, `document`, `location`, `navigator`, `localStorage`, timers, `Worker`, canvas 2D, real `WebSocket`/WebRTC/XMLHttpRequest) and restores the previous Node globals on shutdown.
@@ -59,7 +85,8 @@ Lifecycle: `STOPPED → STARTING → READY → RUNNING → STOPPING → STOPPED`
    - PlayCanvas imports to a single official module URL (critical: mixed instances break `instanceof Script`),
    - Ammo preload paths to the cached local files.
 3. `loadRosikBallHost` imports the cached bootstrap, waits for `window.RosikRoom`, and wraps it.
-4. `SingleRoomManager` creates exactly one room and closes it through the official internal `_close()` hook.
+4. `SingleRoomManager` creates exactly one room, subscribes to its official callbacks, and closes it through the official internal `_close()` hook.
+5. `RepWebSocketServer` exposes the local REP transport; `RepRequestHandler` maps only the five allowed methods to engine operations; `RepClient` correlates requests and dispatches events.
 
 Official application scripts, scenes, maps and assets are loaded from the official origin at runtime; none are bundled or redistributed.
 
@@ -77,7 +104,8 @@ Official application scripts, scenes, maps and assets are loaded from the offici
 
 ```bash
 npm run typecheck
-npm run test
+npm run test              # unit tests; integration tests are skipped
+npm run test:integration  # real official host + real RepClient (network)
 ```
 
-The integration test that boots the real host is opt-in (network + Node flags); see `tests/integration/host.integration.test.ts`.
+The integration tests that boot the real host are opt-in (`RUN_ENGINE_INTEGRATION=1` + network); see `tests/integration/`.

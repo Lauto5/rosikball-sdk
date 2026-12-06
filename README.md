@@ -4,7 +4,7 @@
 
 <escape> </escape>
 
-> **Project status:** Early Development — SDK foundation complete; RosikBall Engine MVP boots the official host in Node.js.
+> **Project status:** Early Development — SDK foundation complete; RosikBall Engine MVP boots the official host in Node.js and exposes the REP v1 local protocol.
 
 ## 1. Overview
 
@@ -294,9 +294,7 @@ TypeScript Application
  RosikBall Room
 ```
 
-The protocol is not implemented yet.
-
-Its contract, message envelopes, versioning, error handling, event delivery, and command acknowledgment semantics must be formally designed before implementation.
+REP v1 is implemented in `engine/` and documented in [`docs/rep/protocol.md`](docs/rep/protocol.md): authenticated local WebSocket transport, versioned envelopes, five initial methods, real room events with per-connection sequences, stable error codes, message limits and heartbeat.
 
 ### Important consistency requirement
 
@@ -358,7 +356,7 @@ The following decisions are currently established:
 | Deployment direction | Local execution |
 | Runtime strategy | Node.js-native runtime (Engine MVP validated) |
 | Communication protocol | REP |
-| Initial implementation scope | SDK foundation + Engine bootstrap MVP |
+| Initial implementation scope | SDK foundation + Engine bootstrap MVP + REP v1 |
 
 ### Single-room constraint
 
@@ -543,21 +541,21 @@ When requirements are ambiguous, identify the ambiguity and request clarificatio
 
 ### Phase 3 — Runtime Research
 
-- [ ] Investigate the official RosikBall scripting environment.
-- [ ] Determine browser API dependencies.
-- [ ] Evaluate Node.js-native execution.
-- [ ] Evaluate Chromium-based execution if necessary.
-- [ ] Validate room lifecycle.
+- [x] Investigate the official RosikBall scripting environment.
+- [x] Determine browser API dependencies.
+- [x] Evaluate Node.js-native execution.
+- [x] Evaluate Chromium-based execution if necessary.
+- [x] Validate room lifecycle.
 - [ ] Measure resource consumption.
 
 ### Phase 4 — Communication Protocol
 
-- [ ] Define REP message envelopes.
-- [ ] Define requests and responses.
-- [ ] Define event subscriptions.
-- [ ] Define errors and acknowledgments.
-- [ ] Define protocol versioning.
-- [ ] Establish security requirements.
+- [x] Define REP message envelopes.
+- [x] Define requests and responses.
+- [x] Define event subscriptions.
+- [x] Define errors and acknowledgments.
+- [x] Define protocol versioning.
+- [x] Establish security requirements.
 
 ### Phase 5 — SDK Implementation
 

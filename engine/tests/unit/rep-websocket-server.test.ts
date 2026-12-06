@@ -1,0 +1,163 @@
+import { once } from "node:events";
+import WebSocket from "ws";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { createRepRequestHandler } from "../../src/application/index.js";
+import type { RepEngineOperations } from "../../src/application/index.js";
+import { RepClient } from "../../src/client/index.js";
+import type { PlayerSnapshot, RoomInfo } from "../../src/room/snapshots.js";
+import { generateRepToken } from "../../src/transport/websocket/token.js";
+import { RepWebSocketServer } from "../../src/transport/websocket/WebSocketServer.js";
+import { silentRepLogger } from "../../src/transport/websocket/logger.js";
+import type { RoomRuntimeEvent } from "../../src/room/events.js";
+
+class FakeEventSource {
+  private readonly listeners = new Set<(event: RoomRuntimeEvent) => void>();
+
+  public subscribe(listener: (event: RoomRuntimeEvent) => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  public emit(event: RoomRuntimeEvent): void {
+    for (const listener of this.listeners) listener(event);
+  }
+}
+
+const player: PlayerSnapshot = {
+  id: "p1",
+  name: "Player",
+  team: "red",
+  admin: false,
+  owner: false,
+  bot: false,
+  verified: false,
+};
+
+function createOperations(roomRef: { room: RoomInfo | null; players: PlayerSnapshot[] | null }): {
+  operations: RepEngineOperations;
+  closeRoom: ReturnType<typeof vi.fn>;
+} {
+  const closeRoom = vi.fn(async () => {
+    roomRef.room = null;
+    roomRef.players = null;
+  });
+  return {
+    closeRoom,
+    operations: {
+      getStatus: () => ({
+        state: roomRef.room ? "RUNNING" : "READY",
+        roomCreated: roomRef.room !== null,
+        connected: roomRef.room !== null,
+      }),
+      getRoomInfo: () => roomRef.room,
+      getPlayers: () => roomRef.players,
+      closeRoom,
+    },
+  };
+}
+
+const servers: RepWebSocketServer[] = [];
+const clients: RepClient[] = [];
+
+afterEach(async () => {
+  await Promise.all(clients.splice(0).map((client) => client.disconnect().catch(() => undefined)));
+  await Promise.all(servers.splice(0).map((server) => server.stop().catch(() => undefined)));
+});
+
+async function startServer(token: string) {
+  const roomRef: { room: RoomInfo | null; players: PlayerSnapshot[] | null } = { room: null, players: null };
+  const { operations, closeRoom } = createOperations(roomRef);
+  const eventSource = new FakeEventSource();
+  const server = new RepWebSocketServer({
+    requestHandler: createRepRequestHandler(operations),
+    events: eventSource,
+    port: 0,
+    token,
+    logger: silentRepLogger,
+    heartbeatIntervalMs: 10_000,
+    authTimeoutMs: 1_000,
+  });
+  servers.push(server);
+  const info = await server.start();
+  return { server, info, eventSource, roomRef, closeRoom };
+}
+
+describe("REP WebSocket server", () => {
+  it("binds to loopback and requires authentication", async () => {
+    const { info } = await startServer("test-token");
+    expect(info.host).toBe("127.0.0.1");
+    expect(info.url).toBe(`ws://127.0.0.1:${info.port}`);
+
+    const bad = new RepClient({ url: info.url, token: "wrong-token" });
+    clients.push(bad);
+    await expect(bad.connect()).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+  });
+
+  it("serves the five initial methods and rejects unknown methods", async () => {
+    const { info, roomRef, closeRoom } = await startServer("test-token");
+    const client = new RepClient({ url: info.url, token: info.token });
+    clients.push(client);
+    await client.connect();
+
+    await expect(client.request("engine.ping")).resolves.toMatchObject({ pong: true });
+    await expect(client.request("engine.getStatus")).resolves.toMatchObject({
+      state: "READY",
+      roomCreated: false,
+    });
+
+    roomRef.room = {
+      roomCode: "ABCDE",
+      roomLink: "https://example.test/?join=ABCDE",
+      gameRunning: false,
+      playerCount: 1,
+    };
+    roomRef.players = [player];
+
+    await expect(client.request("room.getInfo")).resolves.toMatchObject({ roomCode: "ABCDE" });
+    await expect(client.request("room.getPlayers")).resolves.toEqual([player]);
+    await expect(client.request("room.close")).resolves.toEqual({ closed: true });
+    expect(closeRoom).toHaveBeenCalledTimes(1);
+
+    await expect(client.request("engine.nope")).rejects.toMatchObject({ code: "METHOD_NOT_FOUND" });
+  });
+
+  it("broadcasts real room events with per-connection sequence numbers", async () => {
+    const { info, eventSource } = await startServer("test-token");
+    const client = new RepClient({ url: info.url, token: info.token });
+    clients.push(client);
+    await client.connect();
+
+    const received: Array<{ event: string; sequence: number; data: unknown }> = [];
+    client.onAnyEvent((data, meta) => {
+      received.push({ event: meta.event, sequence: meta.sequence, data });
+    });
+
+    eventSource.emit({ event: "room.playerJoin", data: player });
+    eventSource.emit({
+      event: "room.playerLeave",
+      data: { player, reason: "left" },
+    });
+
+    await vi.waitFor(() => expect(received).toHaveLength(2));
+    expect(received[0]).toMatchObject({ event: "room.playerJoin", sequence: 0 });
+    expect(received[1]).toMatchObject({ event: "room.playerLeave", sequence: 1 });
+    expect(client.lastEventSequence).toBe(1);
+  });
+
+  it("uses a cryptographically random token", () => {
+    const first = generateRepToken();
+    const second = generateRepToken();
+    expect(first).not.toBe(second);
+    expect(first).toMatch(/^[A-Za-z0-9_-]{43}$/);
+  });
+
+  it("closes connections that send invalid JSON", async () => {
+    const { info } = await startServer("test-token");
+    const socket = new WebSocket(info.url);
+    await once(socket, "open");
+    socket.send("{not-json");
+    const [code] = (await once(socket, "close")) as [number, string];
+    expect(code).toBe(1007);
+  });
+});

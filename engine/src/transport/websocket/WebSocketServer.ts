@@ -1,0 +1,210 @@
+import type { AddressInfo } from "node:net";
+import { WebSocketServer, type WebSocket } from "ws";
+
+import type { RepRequestHandler } from "../../application/index.js";
+import type { RoomRuntimeEvent } from "../../room/events.js";
+import { WebSocketConnection } from "./WebSocketConnection.js";
+import { ConsoleRepLogger, type RepLogger } from "./logger.js";
+import { generateRepToken, hashRepToken } from "./token.js";
+
+const LOOPBACK_HOST = "127.0.0.1";
+const DEFAULT_PORT = 0;
+const DEFAULT_MAX_PAYLOAD_BYTES = 1024 * 1024;
+const DEFAULT_HEARTBEAT_INTERVAL_MS = 30_000;
+const DEFAULT_AUTH_TIMEOUT_MS = 5_000;
+const CLOSE_TIMEOUT_MS = 1_000;
+
+export interface RepServerEventSource {
+  subscribe(listener: (event: RoomRuntimeEvent) => void): () => void;
+}
+
+export interface RepWebSocketServerOptions {
+  requestHandler: RepRequestHandler;
+  events: RepServerEventSource;
+  port?: number;
+  /** Test-only override. Production servers always generate a fresh token. */
+  token?: string;
+  maxPayloadBytes?: number;
+  heartbeatIntervalMs?: number;
+  authTimeoutMs?: number;
+  logger?: RepLogger;
+}
+
+export interface RepServerInfo {
+  host: string;
+  port: number;
+  url: string;
+  token: string;
+}
+
+/**
+ * Local-only WebSocket transport for REP. It binds exclusively to 127.0.0.1 and
+ * rejects every connection that does not authenticate during the handshake.
+ */
+export class RepWebSocketServer {
+  private readonly options: RepWebSocketServerOptions;
+  private readonly logger: RepLogger;
+  private readonly port: number;
+  private readonly maxPayloadBytes: number;
+  private readonly heartbeatIntervalMs: number;
+  private readonly authTimeoutMs: number;
+
+  private server: WebSocketServer | null = null;
+  private info: RepServerInfo | null = null;
+  private heartbeat: NodeJS.Timeout | null = null;
+  private unsubscribeEvents: (() => void) | null = null;
+  private readonly connections = new Map<number, WebSocketConnection>();
+  private nextConnectionId = 1;
+
+  public constructor(options: RepWebSocketServerOptions) {
+    this.options = options;
+    this.logger = options.logger ?? new ConsoleRepLogger();
+    this.port = options.port ?? DEFAULT_PORT;
+    this.maxPayloadBytes = options.maxPayloadBytes ?? DEFAULT_MAX_PAYLOAD_BYTES;
+    this.heartbeatIntervalMs = options.heartbeatIntervalMs ?? DEFAULT_HEARTBEAT_INTERVAL_MS;
+    this.authTimeoutMs = options.authTimeoutMs ?? DEFAULT_AUTH_TIMEOUT_MS;
+  }
+
+  public getInfo(): RepServerInfo | null {
+    return this.info;
+  }
+
+  public async start(): Promise<RepServerInfo> {
+    if (this.server) {
+      throw new Error("The REP WebSocket server is already running.");
+    }
+    if (!Number.isInteger(this.port) || this.port < 0 || this.port > 65535) {
+      throw new Error(`Invalid REP server port: ${this.port}.`);
+    }
+    if (!Number.isFinite(this.maxPayloadBytes) || this.maxPayloadBytes <= 0) {
+      throw new Error("The REP max payload must be a positive number of bytes.");
+    }
+
+    const token = this.options.token ?? generateRepToken();
+    const expectedTokenHash = hashRepToken(token);
+    const server = new WebSocketServer({
+      host: LOOPBACK_HOST,
+      port: this.port,
+      maxPayload: this.maxPayloadBytes,
+    });
+    this.server = server;
+
+    server.on("connection", (socket) => this.handleConnection(socket, expectedTokenHash));
+    server.on("error", (error) => {
+      this.logger.error("server_error", { error: error.message });
+    });
+
+    try {
+      await this.waitForListening(server);
+    } catch (error) {
+      await this.stop();
+      throw error;
+    }
+
+    const address = server.address();
+    if (!address || typeof address === "string") {
+      await this.stop();
+      throw new Error("The REP WebSocket server did not expose a TCP address.");
+    }
+    const port = (address as AddressInfo).port;
+    this.info = {
+      host: LOOPBACK_HOST,
+      port,
+      url: `ws://${LOOPBACK_HOST}:${port}`,
+      token,
+    };
+
+    this.unsubscribeEvents = this.options.events.subscribe((event) => {
+      for (const connection of this.connections.values()) {
+        connection.sendEvent(event.event, event.data);
+      }
+    });
+
+    this.heartbeat = setInterval(() => this.checkHeartbeats(), this.heartbeatIntervalMs);
+    this.heartbeat.unref?.();
+
+    this.logger.info("server_started", { host: LOOPBACK_HOST, port });
+    return this.info;
+  }
+
+  public async stop(): Promise<void> {
+    const server = this.server;
+    if (!server) return;
+    this.server = null;
+    this.info = null;
+
+    this.unsubscribeEvents?.();
+    this.unsubscribeEvents = null;
+    if (this.heartbeat) {
+      clearInterval(this.heartbeat);
+      this.heartbeat = null;
+    }
+
+    for (const connection of this.connections.values()) {
+      connection.close(1001, "Engine is shutting down.");
+    }
+
+    const terminateTimer = setTimeout(() => {
+      for (const connection of this.connections.values()) connection.terminate();
+    }, CLOSE_TIMEOUT_MS);
+    terminateTimer.unref?.();
+
+    await new Promise<void>((resolve) => {
+      server.close(() => resolve());
+    });
+    clearTimeout(terminateTimer);
+    this.connections.clear();
+    this.logger.info("server_stopped", {});
+  }
+
+  private waitForListening(server: WebSocketServer): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const onListening = (): void => {
+        cleanup();
+        resolve();
+      };
+      const onError = (error: Error): void => {
+        cleanup();
+        reject(error);
+      };
+      const cleanup = (): void => {
+        server.off("listening", onListening);
+        server.off("error", onError);
+      };
+      server.once("listening", onListening);
+      server.once("error", onError);
+    });
+  }
+
+  private handleConnection(socket: WebSocket, expectedTokenHash: Buffer): void {
+    const connectionId = this.nextConnectionId;
+    this.nextConnectionId += 1;
+    const connection = new WebSocketConnection({
+      id: connectionId,
+      socket,
+      expectedTokenHash,
+      requestHandler: this.options.requestHandler,
+      logger: this.logger,
+      maxMessageBytes: this.maxPayloadBytes,
+      authTimeoutMs: this.authTimeoutMs,
+      onClosed: (closed) => {
+        this.connections.delete(closed.id);
+        this.logger.info("connection_closed", { connectionId: closed.id });
+      },
+    });
+    this.connections.set(connectionId, connection);
+    this.logger.info("connection_opened", { connectionId });
+  }
+
+  private checkHeartbeats(): void {
+    for (const connection of [...this.connections.values()]) {
+      if (!connection.isAlive) {
+        this.logger.warn("connection_heartbeat_timeout", { connectionId: connection.id });
+        connection.terminate();
+        continue;
+      }
+      connection.markAwaitingPong();
+      connection.ping();
+    }
+  }
+}
