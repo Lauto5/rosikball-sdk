@@ -1,4 +1,5 @@
 import type { EngineState } from "../Engine.js";
+import type { RepRoomCreateParams } from "../protocol/rep/messages.js";
 import type { PlayerSnapshot, RoomInfo } from "../room/snapshots.js";
 
 export interface EngineStatus {
@@ -21,5 +22,6 @@ export interface RepEngineOperations {
   getRoomInfo(): RoomInfo | null;
   /** Returns null when there is no active room. */
   getPlayers(): PlayerSnapshot[] | null;
+  createRoom(config: RepRoomCreateParams): Promise<void>;
   closeRoom(): Promise<void>;
 }

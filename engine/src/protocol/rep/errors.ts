@@ -7,6 +7,7 @@ export type RepErrorCode =
   | "INVALID_PARAMS"
   | "ENGINE_NOT_READY"
   | "ROOM_NOT_FOUND"
+  | "ROOM_ALREADY_EXISTS"
   | "INTERNAL_ERROR"
   | "MESSAGE_TOO_LARGE"
   | "NOT_CONNECTED"

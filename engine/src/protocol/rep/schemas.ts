@@ -8,6 +8,7 @@ import {
   type RepIncomingMessage,
   type RepMessage,
   type RepRequest,
+  type RepRoomCreateParams,
 } from "./messages.js";
 
 const MAX_ID_LENGTH = 128;
@@ -136,6 +137,49 @@ export function parseRepServerIncoming(value: unknown): RepParseResult<RepIncomi
       method,
       ...(record.params !== undefined ? { params: record.params } : {}),
     } satisfies RepRequest,
+  };
+}
+
+const ROOM_CREATE_KEYS = new Set(["roomName", "maxPlayers", "password", "public"]);
+
+export function parseRoomCreateParams(value: unknown): RepRoomCreateParams {
+  if (!isRecord(value)) {
+    throw new RepError("INVALID_PARAMS", "room.create params must be an object.");
+  }
+  for (const key of Object.keys(value)) {
+    if (!ROOM_CREATE_KEYS.has(key)) {
+      throw new RepError("INVALID_PARAMS", `Unknown room.create parameter: ${key}.`);
+    }
+  }
+
+  const roomName = value.roomName;
+  if (typeof roomName !== "string" || roomName.trim().length === 0 || roomName.length > 32) {
+    throw new RepError("INVALID_PARAMS", "roomName must be a non-empty string (max 32 characters).");
+  }
+
+  const maxPlayers = value.maxPlayers;
+  if (
+    maxPlayers !== undefined &&
+    (typeof maxPlayers !== "number" || !Number.isInteger(maxPlayers) || maxPlayers < 2 || maxPlayers > 64)
+  ) {
+    throw new RepError("INVALID_PARAMS", "maxPlayers must be an integer between 2 and 64.");
+  }
+
+  const password = value.password;
+  if (password !== undefined && (typeof password !== "string" || password.length > 32)) {
+    throw new RepError("INVALID_PARAMS", "password must be a string of at most 32 characters.");
+  }
+
+  const isPublic = value.public;
+  if (isPublic !== undefined && typeof isPublic !== "boolean") {
+    throw new RepError("INVALID_PARAMS", "public must be a boolean.");
+  }
+
+  return {
+    roomName: roomName.trim(),
+    ...(maxPlayers !== undefined ? { maxPlayers } : {}),
+    ...(password !== undefined ? { password } : {}),
+    ...(isPublic !== undefined ? { public: isPublic } : {}),
   };
 }
 

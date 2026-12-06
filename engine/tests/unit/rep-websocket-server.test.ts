@@ -52,6 +52,15 @@ function createOperations(roomRef: { room: RoomInfo | null; players: PlayerSnaps
       }),
       getRoomInfo: () => roomRef.room,
       getPlayers: () => roomRef.players,
+      createRoom: async (config) => {
+        roomRef.room = {
+          roomCode: "ABCDE",
+          roomLink: "https://example.test/?join=ABCDE",
+          gameRunning: false,
+          playerCount: config.maxPlayers ?? 0,
+        };
+        roomRef.players = [];
+      },
       closeRoom,
     },
   };
@@ -118,6 +127,13 @@ describe("REP WebSocket server", () => {
     await expect(client.request("room.getPlayers")).resolves.toEqual([player]);
     await expect(client.request("room.close")).resolves.toEqual({ closed: true });
     expect(closeRoom).toHaveBeenCalledTimes(1);
+
+    await expect(client.request("room.create", { roomName: "Test" })).resolves.toMatchObject({
+      roomCode: "ABCDE",
+    });
+    await expect(client.request("room.create", { roomName: "Again" })).rejects.toMatchObject({
+      code: "ROOM_ALREADY_EXISTS",
+    });
 
     await expect(client.request("engine.nope")).rejects.toMatchObject({ code: "METHOD_NOT_FOUND" });
   });

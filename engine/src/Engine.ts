@@ -137,6 +137,14 @@ export class RosikBallEngine {
       getStatus: () => this.getStatus(),
       getRoomInfo: () => this.getRoomInfo(),
       getPlayers: () => this.getPlayers(),
+      createRoom: async (config) => {
+        await this.createRoom({
+          roomName: config.roomName,
+          ...(config.maxPlayers !== undefined ? { maxPlayers: config.maxPlayers } : {}),
+          ...(config.password !== undefined ? { password: config.password } : {}),
+          ...(config.public !== undefined ? { public: config.public } : {}),
+        });
+      },
       closeRoom: () => this.closeRoom(),
     };
     const rooms = this.rooms;
