@@ -4,7 +4,8 @@ export type EngineErrorCode =
   | "UNSUPPORTED_BROWSER_API"
   | "ROOM_CREATION"
   | "NETWORK_INITIALIZATION"
-  | "RUNTIME_SHUTDOWN";
+  | "RUNTIME_SHUTDOWN"
+  | "REP_SERVER";
 
 export class EngineError extends Error {
   public readonly code: EngineErrorCode;
@@ -52,5 +53,11 @@ export class NetworkInitializationError extends EngineError {
 export class RuntimeShutdownError extends EngineError {
   public constructor(message: string, options?: { cause?: unknown }) {
     super("RUNTIME_SHUTDOWN", message, options);
+  }
+}
+
+export class RepServerError extends EngineError {
+  public constructor(message: string, options?: { cause?: unknown }) {
+    super("REP_SERVER", message, options);
   }
 }

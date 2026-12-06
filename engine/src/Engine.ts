@@ -1,10 +1,23 @@
-import { RuntimeInitializationError, RuntimeShutdownError } from "./errors.js";
+import { RepServerError, RuntimeInitializationError, RuntimeShutdownError } from "./errors.js";
+import {
+  createRepRequestHandler,
+  type EngineStatus,
+  type RepEngineOperations,
+} from "./application/index.js";
+import { readPlayers, readRoomInfo, type PlayerSnapshot, type RoomInfo } from "./room/snapshots.js";
 import { HeadlessEnvironment, type HeadlessEnvironmentConfig } from "./runtime/environment/HeadlessEnvironment.js";
 import { loadRosikBallHost } from "./runtime/host/loadHost.js";
 import type { RosikBallHost, RosikRoom, RosikRoomConfiguration } from "./runtime/host/host.types.js";
 import { SingleRoomManager, type RoomManager } from "./room/RoomManager.js";
+import {
+  RepWebSocketServer,
+  type RepServerInfo,
+  type RepWebSocketServerOptions,
+} from "./transport/websocket/index.js";
 
 export type EngineState = "STOPPED" | "STARTING" | "READY" | "RUNNING" | "STOPPING";
+
+export type EngineRepServerOptions = Omit<RepWebSocketServerOptions, "requestHandler" | "events">;
 
 export interface EngineConfig {
   origin?: string;
@@ -24,6 +37,7 @@ export class RosikBallEngine {
   private environment: HeadlessEnvironment | null = null;
   private host: RosikBallHost | null = null;
   private rooms: RoomManager | null = null;
+  private repServer: RepWebSocketServer | null = null;
 
   public constructor(config: EngineConfig = {}) {
     this.config = config;
@@ -31,6 +45,33 @@ export class RosikBallEngine {
 
   public getState(): EngineState {
     return this.state;
+  }
+
+  public getStatus(): EngineStatus {
+    const room = this.rooms?.getRoom() ?? null;
+    let connected = false;
+    if (room) {
+      try {
+        connected = Boolean(room.getRoomLink());
+      } catch {
+        connected = false;
+      }
+    }
+    return {
+      state: this.state,
+      roomCreated: room !== null,
+      connected,
+    };
+  }
+
+  public getRoomInfo(): RoomInfo | null {
+    const room = this.rooms?.getRoom() ?? null;
+    return room ? readRoomInfo(room) : null;
+  }
+
+  public getPlayers(): PlayerSnapshot[] | null {
+    const room = this.rooms?.getRoom() ?? null;
+    return room ? readPlayers(room) : null;
   }
 
   public async initialize(): Promise<void> {
@@ -75,24 +116,87 @@ export class RosikBallEngine {
     return room;
   }
 
+  public async closeRoom(): Promise<void> {
+    if (!this.rooms) return;
+    await this.rooms.close();
+    if (this.state === "RUNNING") this.state = "READY";
+  }
+
   public getRoom(): RosikRoom | null {
     return this.rooms?.getRoom() ?? null;
+  }
+
+  public async startRepServer(options: EngineRepServerOptions = {}): Promise<RepServerInfo> {
+    if (this.state !== "READY" && this.state !== "RUNNING") {
+      throw new RepServerError(`Cannot start the REP server from state ${this.state}.`);
+    }
+    if (!this.rooms) throw new RepServerError("The engine has no room manager.");
+    if (this.repServer) throw new RepServerError("The REP server is already running.");
+
+    const operations: RepEngineOperations = {
+      getStatus: () => this.getStatus(),
+      getRoomInfo: () => this.getRoomInfo(),
+      getPlayers: () => this.getPlayers(),
+      closeRoom: () => this.closeRoom(),
+    };
+    const rooms = this.rooms;
+    const server = new RepWebSocketServer({
+      ...options,
+      requestHandler: createRepRequestHandler(operations),
+      events: {
+        subscribe: (listener) => rooms.onEvent(listener),
+      },
+    });
+
+    try {
+      const info = await server.start();
+      this.repServer = server;
+      return info;
+    } catch (error) {
+      await server.stop().catch(() => undefined);
+      throw error instanceof RepServerError
+        ? error
+        : new RepServerError("Failed to start the REP WebSocket server.", { cause: error });
+    }
+  }
+
+  public async stopRepServer(): Promise<void> {
+    const server = this.repServer;
+    this.repServer = null;
+    await server?.stop();
   }
 
   public async close(): Promise<void> {
     if (this.state === "STOPPED" || this.state === "STOPPING") return;
     this.state = "STOPPING";
-    try {
+
+    let failure: unknown;
+    const attempt = async (operation: () => Promise<void>): Promise<void> => {
+      try {
+        await operation();
+      } catch (error) {
+        failure ??= error;
+      }
+    };
+
+    await attempt(() => this.stopRepServer());
+    await attempt(async () => {
       await this.rooms?.close();
+    });
+    await attempt(async () => {
       await this.host?.destroy();
+    });
+    await attempt(async () => {
       await this.environment?.destroy();
-    } catch (error) {
-      throw new RuntimeShutdownError("Failed to shut down the RosikBall engine cleanly.", { cause: error });
-    } finally {
-      this.rooms = null;
-      this.host = null;
-      this.environment = null;
-      this.state = "STOPPED";
+    });
+
+    this.rooms = null;
+    this.host = null;
+    this.environment = null;
+    this.state = "STOPPED";
+
+    if (failure) {
+      throw new RuntimeShutdownError("Failed to shut down the RosikBall engine cleanly.", { cause: failure });
     }
   }
 

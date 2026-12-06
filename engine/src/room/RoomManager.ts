@@ -1,10 +1,16 @@
 import { RoomCreationError } from "../errors.js";
 import type { RosikBallHost, RosikRoom, RosikRoomConfiguration } from "../runtime/host/host.types.js";
+import { RoomEventBridge } from "./eventBridge.js";
+import type { RoomRuntimeEvent } from "./events.js";
+
+export type RoomEventListener = (event: RoomRuntimeEvent) => void;
 
 export interface RoomManager {
   create(configuration: RosikRoomConfiguration): Promise<void>;
   getRoom(): RosikRoom | null;
   close(): Promise<void>;
+  /** Subscribes to domain events; returns an unsubscribe function. */
+  onEvent(listener: RoomEventListener): () => void;
 }
 
 /**
@@ -13,7 +19,9 @@ export interface RoomManager {
  */
 export class SingleRoomManager implements RoomManager {
   private readonly host: RosikBallHost;
+  private readonly listeners = new Set<RoomEventListener>();
   private room: RosikRoom | null = null;
+  private bridge: RoomEventBridge | null = null;
 
   public constructor(host: RosikBallHost) {
     this.host = host;
@@ -23,16 +31,30 @@ export class SingleRoomManager implements RoomManager {
     if (this.room) {
       throw new RoomCreationError("This engine instance already owns a room.");
     }
-    this.room = await this.host.createRoom(configuration);
+    const room = await this.host.createRoom(configuration);
+    const bridge = new RoomEventBridge(room, (event) => this.emit(event));
+    bridge.attach();
+    this.room = room;
+    this.bridge = bridge;
   }
 
   public getRoom(): RosikRoom | null {
     return this.room;
   }
 
+  public onEvent(listener: RoomEventListener): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
   public async close(): Promise<void> {
     const room = this.room;
+    const bridge = this.bridge;
     this.room = null;
+    this.bridge = null;
+    bridge?.detach();
     if (!room) return;
     try {
       // Best-effort use of the official teardown path: it closes the script
@@ -43,6 +65,16 @@ export class SingleRoomManager implements RoomManager {
       else if (typeof room.stopGame === "function") room.stopGame();
     } finally {
       await this.host.destroy();
+    }
+  }
+
+  private emit(event: RoomRuntimeEvent): void {
+    for (const listener of [...this.listeners]) {
+      try {
+        listener(event);
+      } catch {
+        // A faulty subscriber must not break room callbacks or other listeners.
+      }
     }
   }
 }
