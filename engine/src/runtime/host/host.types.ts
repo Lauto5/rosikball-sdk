@@ -36,26 +36,36 @@ export interface RosikRoom {
   getRoomCode(): string;
   isGameRunning(): boolean;
   getPlayerList(): RosikPlayer[];
-  startGame?(): boolean;
-  stopGame?(): boolean;
-  pauseGame?(on?: boolean, by?: string | null): boolean;
-  setPlayerTeam?(playerId: string, team: RosikTeam): boolean;
-  setPlayerAdmin?(playerId: string, on?: boolean): boolean;
-  kickPlayer?(playerId: string, reason?: string, ban?: boolean): boolean;
-  clearBan?(playerId: string): boolean;
+  startGame?(): boolean | Promise<boolean>;
+  stopGame?(): boolean | Promise<boolean>;
+  pauseGame?(on?: boolean, by?: string | null): boolean | Promise<boolean>;
+  setPlayerTeam?(playerId: string, team: RosikTeam): boolean | Promise<boolean>;
+  setPlayerAdmin?(playerId: string, on?: boolean): boolean | Promise<boolean>;
+  kickPlayer?(
+    playerId: string,
+    reason?: string,
+    ban?: boolean,
+  ): boolean | Promise<boolean>;
+  clearBan?(playerId: string): boolean | Promise<boolean>;
   sendAnnouncement?(
     text: string,
     targetId?: string | null,
     options?: RosikAnnouncementOptions,
-  ): boolean;
-  sendChat?(text: string, targetId?: string | null): boolean;
-  setTimeLimit?(minutes: number): boolean;
-  setScoreLimit?(goals: number): boolean;
+  ): boolean | Promise<boolean>;
+  sendChat?(text: string, targetId?: string | null): boolean | Promise<boolean>;
+  setTimeLimit?(minutes: number): boolean | Promise<boolean>;
+  setScoreLimit?(goals: number): boolean | Promise<boolean>;
   /** Official event callback properties invoked by the room's _emit method. */
   onPlayerJoin?: (player: RosikPlayer) => void;
   onPlayerLeave?: (player: RosikPlayer, reason?: string) => void;
-  onPlayerTeamChange?: (player: RosikPlayer, byPlayer?: RosikPlayer | null) => void;
-  onPlayerAdminChange?: (player: RosikPlayer, byPlayer?: RosikPlayer | null) => void;
+  onPlayerTeamChange?: (
+    player: RosikPlayer,
+    byPlayer?: RosikPlayer | null,
+  ) => void;
+  onPlayerAdminChange?: (
+    player: RosikPlayer,
+    byPlayer?: RosikPlayer | null,
+  ) => void;
   onGameStart?: (byPlayer?: RosikPlayer | null) => void;
   onGameStop?: (byPlayer?: RosikPlayer | null) => void;
   onGamePause?: (byPlayer?: RosikPlayer | null) => void;
@@ -73,8 +83,10 @@ export interface RosikHostApi {
 }
 
 export interface RosikBallHost {
-  readonly api: RosikHostApi;
+  readonly api?: RosikHostApi;
   createRoom(configuration: RosikRoomConfiguration): Promise<RosikRoom>;
+  /** Optional async room teardown for hosts whose room internals run in another process. */
+  closeRoom?(): Promise<void>;
   destroy(): Promise<void>;
 }
 

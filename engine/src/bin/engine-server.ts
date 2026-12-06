@@ -5,14 +5,28 @@ import {
   isEngineShutdownMessage,
 } from "../process/protocol.js";
 
-const engine = new RosikBallEngine({ search: "?headless=1" });
+function selectedRuntime(): "node" | "chromium" {
+  const configured = process.env.ROSIKBALL_RUNTIME;
+  if (
+    configured === undefined ||
+    configured === "" ||
+    configured === "chromium"
+  )
+    return "chromium";
+  if (configured === "node") return "node";
+  throw new Error(
+    `Unsupported ROSIKBALL_RUNTIME "${configured}". Use "chromium" or "node".`,
+  );
+}
+
+let engine: RosikBallEngine | null = null;
 let closing = false;
 
 async function shutdown(code = 0): Promise<void> {
   if (closing) return;
   closing = true;
   try {
-    await engine.close();
+    await engine?.close();
   } catch {
     code = code === 0 ? 1 : code;
   }
@@ -30,6 +44,10 @@ function send(message: unknown): void {
 
 async function main(): Promise<void> {
   try {
+    engine = new RosikBallEngine({
+      search: "?headless=1",
+      runtime: selectedRuntime(),
+    });
     await engine.initialize();
     const server = await engine.startRepServer({ port: 0 });
     send(
@@ -41,9 +59,15 @@ async function main(): Promise<void> {
       }),
     );
   } catch (error) {
-    const message = error instanceof Error ? error.message : "The RosikBall Engine failed to start.";
+    const message =
+      error instanceof Error
+        ? error.message
+        : "The RosikBall Engine failed to start.";
     if (typeof process.send === "function") {
-      process.send({ type: ENGINE_ERROR_MESSAGE, message } satisfies { type: string; message: string });
+      process.send({ type: ENGINE_ERROR_MESSAGE, message } satisfies {
+        type: string;
+        message: string;
+      });
     } else {
       process.stderr.write(`RosikBall Engine failed to start: ${message}\n`);
     }
