@@ -62,6 +62,17 @@ function createOperations(roomRef: { room: RoomInfo | null; players: PlayerSnaps
         roomRef.players = [];
       },
       closeRoom,
+      sendAnnouncement: async () => ({ queued: true }),
+      sendChat: async () => ({ queued: true }),
+      setPlayerTeam: async () => ({ queued: true }),
+      setPlayerAdmin: async () => ({ queued: true }),
+      kickPlayer: async () => ({ queued: true }),
+      clearBan: async () => ({ queued: true }),
+      startGame: async () => ({ queued: true }),
+      stopGame: async () => ({ queued: true }),
+      pauseGame: async () => ({ queued: true }),
+      setTimeLimit: async () => ({ queued: true }),
+      setScoreLimit: async () => ({ queued: true }),
     },
   };
 }

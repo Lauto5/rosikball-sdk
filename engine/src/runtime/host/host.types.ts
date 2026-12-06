@@ -22,6 +22,15 @@ export interface RosikRoomConfiguration {
   [key: string]: unknown;
 }
 
+export type RosikTeam = "red" | "blue" | "spec";
+
+export interface RosikAnnouncementOptions {
+  color?: string;
+  bold?: boolean;
+  type?: "info" | "success" | "warning" | "error";
+  line?: boolean;
+}
+
 export interface RosikRoom {
   getRoomLink(): string | null;
   getRoomCode(): string;
@@ -29,11 +38,28 @@ export interface RosikRoom {
   getPlayerList(): RosikPlayer[];
   startGame?(): boolean;
   stopGame?(): boolean;
+  pauseGame?(on?: boolean, by?: string | null): boolean;
+  setPlayerTeam?(playerId: string, team: RosikTeam): boolean;
+  setPlayerAdmin?(playerId: string, on?: boolean): boolean;
+  kickPlayer?(playerId: string, reason?: string, ban?: boolean): boolean;
+  clearBan?(playerId: string): boolean;
+  sendAnnouncement?(
+    text: string,
+    targetId?: string | null,
+    options?: RosikAnnouncementOptions,
+  ): boolean;
+  sendChat?(text: string, targetId?: string | null): boolean;
+  setTimeLimit?(minutes: number): boolean;
+  setScoreLimit?(goals: number): boolean;
   /** Official event callback properties invoked by the room's _emit method. */
   onPlayerJoin?: (player: RosikPlayer) => void;
   onPlayerLeave?: (player: RosikPlayer, reason?: string) => void;
+  onPlayerTeamChange?: (player: RosikPlayer, byPlayer?: RosikPlayer | null) => void;
+  onPlayerAdminChange?: (player: RosikPlayer, byPlayer?: RosikPlayer | null) => void;
   onGameStart?: (byPlayer?: RosikPlayer | null) => void;
   onGameStop?: (byPlayer?: RosikPlayer | null) => void;
+  onGamePause?: (byPlayer?: RosikPlayer | null) => void;
+  onGameUnpause?: (byPlayer?: RosikPlayer | null) => void;
   /** Official internal close hook used by game-root; not part of the scripting API. */
   _close?(): void;
 }

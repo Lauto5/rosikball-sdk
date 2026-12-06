@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
 
-import { RoomClosedError } from "../../src/domain/errors/SdkError";
+import { PlayerNotFoundError, RoomClosedError } from "../../src/domain/errors/SdkError";
 import { RosikBall } from "../../src/sdk/RosikBall";
 
 const RUN_INTEGRATION = process.env.RUN_SDK_INTEGRATION === "1";
@@ -54,6 +54,18 @@ describe.skipIf(!RUN_INTEGRATION)("public SDK integration", () => {
 
         const players = await room.getPlayers();
         expect(players).toEqual([]);
+
+        await expect(
+          room.sendAnnouncement("SDK integration announcement", null, { type: "info", bold: true }),
+        ).resolves.toBe(true);
+        await expect(room.sendChat("SDK integration chat")).resolves.toBe(true);
+        await expect(room.setTimeLimit(5)).resolves.toBe(true);
+        await expect(room.setScoreLimit(3)).resolves.toBe(true);
+        await expect(room.startGame()).resolves.toBe(true);
+        await expect(room.stopGame()).resolves.toBe(true);
+        await expect(room.setPlayerTeam("missing-player", "red")).rejects.toBeInstanceOf(
+          PlayerNotFoundError,
+        );
 
         const unsubscribe = room.on("playerJoin", () => undefined);
         expect(typeof unsubscribe).toBe("function");

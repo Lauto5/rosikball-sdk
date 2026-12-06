@@ -19,8 +19,12 @@ interface InstalledHandler {
  * Verified against room-script.mjs:
  *   onPlayerJoin(player)
  *   onPlayerLeave(player, reason)
+ *   onPlayerTeamChange(player, byPlayer | null)
+ *   onPlayerAdminChange(player, byPlayer | null)
  *   onGameStart(player | null)
  *   onGameStop(player | null)
+ *   onGamePause(player | null)
+ *   onGameUnpause(player | null)
  */
 export class RoomEventBridge {
   private readonly room: RosikRoom;
@@ -53,12 +57,40 @@ export class RoomEventBridge {
       });
     });
 
+    this.install("onPlayerTeamChange", (player, byPlayer) => {
+      this.send({
+        event: "room.playerTeamChange",
+        data: {
+          player: toPlayerSnapshot(player as RosikPlayer),
+          byPlayer: toPlayerSnapshotOrNull(byPlayer),
+        },
+      });
+    });
+
+    this.install("onPlayerAdminChange", (player, byPlayer) => {
+      this.send({
+        event: "room.playerAdminChange",
+        data: {
+          player: toPlayerSnapshot(player as RosikPlayer),
+          byPlayer: toPlayerSnapshotOrNull(byPlayer),
+        },
+      });
+    });
+
     this.install("onGameStart", (player) => {
       this.send({ event: "room.gameStart", data: { player: toPlayerSnapshotOrNull(player) } });
     });
 
     this.install("onGameStop", (player) => {
       this.send({ event: "room.gameStop", data: { player: toPlayerSnapshotOrNull(player) } });
+    });
+
+    this.install("onGamePause", (player) => {
+      this.send({ event: "room.gamePause", data: { player: toPlayerSnapshotOrNull(player) } });
+    });
+
+    this.install("onGameUnpause", (player) => {
+      this.send({ event: "room.gameUnpause", data: { player: toPlayerSnapshotOrNull(player) } });
     });
   }
 

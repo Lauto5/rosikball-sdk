@@ -1,13 +1,20 @@
 export { RosikBall, Room } from "./sdk/index.js";
 export type { RosikBallOptions } from "./sdk/index.js";
 export type {
+  AnnouncementOptions,
+  AnnouncementType,
   Player,
+  PlayerTeam,
   RoomConfig,
   RoomEvents,
   RoomInfo,
   PlayerLeaveEvent,
+  PlayerTeamChangeEvent,
+  PlayerAdminChangeEvent,
   GameStartEvent,
   GameStopEvent,
+  GamePauseEvent,
+  GameUnpauseEvent,
   SdkLogLevel,
   SdkState,
 } from "./domain/entities/index.js";
@@ -19,6 +26,9 @@ export {
   EngineRequestError,
   RoomCreationError,
   RoomClosedError,
+  PlayerNotFoundError,
+  RoomOperationError,
+  UnsupportedOperationError,
   InvalidRoomConfigError,
   SdkStateError,
 } from "./domain/errors/SdkError.js";

@@ -35,6 +35,66 @@ export interface RepRoomCreateParams {
   public?: boolean;
 }
 
+export type RepPlayerTeam = "red" | "blue" | "spec";
+
+export type RepAnnouncementType = "info" | "success" | "warning" | "error";
+
+export interface RepAnnouncementOptions {
+  color?: string;
+  bold?: boolean;
+  type?: RepAnnouncementType;
+  line?: boolean;
+}
+
+export interface RepRoomAnnouncementParams {
+  message: string;
+  targetId?: string | null;
+  options?: RepAnnouncementOptions;
+}
+
+export interface RepRoomChatParams {
+  message: string;
+  targetId?: string | null;
+}
+
+export interface RepRoomSetPlayerTeamParams {
+  playerId: string;
+  team: RepPlayerTeam;
+}
+
+export interface RepRoomSetPlayerAdminParams {
+  playerId: string;
+  admin: boolean;
+}
+
+export interface RepRoomKickPlayerParams {
+  playerId: string;
+  reason?: string;
+  ban?: boolean;
+}
+
+export interface RepRoomPlayerParams {
+  playerId: string;
+}
+
+export interface RepRoomPauseParams {
+  paused?: boolean;
+  by?: string;
+}
+
+export interface RepRoomTimeLimitParams {
+  minutes: number;
+}
+
+export interface RepRoomScoreLimitParams {
+  goals: number;
+}
+
+/** The host queues actions for the next tick; `queued` is not an applied confirmation. */
+export interface RepRoomActionResult {
+  queued: boolean;
+}
+
 export interface RepEvent {
   protocol: typeof REP_PROTOCOL;
   version: RepProtocolVersion;

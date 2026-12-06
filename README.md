@@ -34,11 +34,14 @@ room.on("playerJoin", (player) => {
   console.log(`${player.name} joined the room`);
 });
 
+await room.sendAnnouncement("Welcome!");
+await room.startGame();
+
 console.log(room.link);
 await rosikball.close();
 ```
 
-This is the implemented API contract for the first public SDK slice. See [`docs/sdk/public-api.md`](docs/sdk/public-api.md) for the full reference.
+This is part of the implemented public SDK contract, including verified room control operations. See [`docs/sdk/public-api.md`](docs/sdk/public-api.md) for the full reference.
 
 The final API must be designed based on the actual capabilities and constraints of the official RosikBall scripting API.
 
@@ -295,7 +298,7 @@ TypeScript Application
  RosikBall Room
 ```
 
-REP v1 is implemented in `engine/` and documented in [`docs/rep/protocol.md`](docs/rep/protocol.md): authenticated loopback WebSocket transport, versioned envelopes, six methods including `room.create`, real room events with per-connection sequences, stable error codes, message limits and heartbeat. Engine startup uses a private Node.js IPC handshake that carries the host, port, token and protocol version; tokens are never logged or passed as process arguments.
+REP v1 is implemented in `engine/` and documented in [`docs/rep/protocol.md`](docs/rep/protocol.md): authenticated loopback WebSocket transport, versioned envelopes, lifecycle/query methods, verified room control operations, real room events with per-connection sequences, stable error codes, message limits and heartbeat. Engine startup uses a private Node.js IPC handshake that carries the host, port, token and protocol version; tokens are never logged or passed as process arguments.
 
 ### Important consistency requirement
 
@@ -357,7 +360,7 @@ The following decisions are currently established:
 | Deployment direction | Local execution |
 | Runtime strategy | Node.js-native runtime (Engine MVP validated) |
 | Communication protocol | REP |
-| Initial implementation scope | SDK foundation + Engine bootstrap MVP + REP v1 |
+| Initial implementation scope | SDK foundation + Engine bootstrap MVP + REP v1 + room control |
 
 ### Single-room constraint
 

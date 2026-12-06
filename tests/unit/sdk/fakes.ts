@@ -44,6 +44,21 @@ export class FakeConnection implements RepConnectionPort {
     }));
     this.responses.set("room.getPlayers", () => []);
     this.responses.set("room.close", () => ({ closed: true }));
+    for (const method of [
+      "room.sendAnnouncement",
+      "room.sendChat",
+      "room.setPlayerTeam",
+      "room.setPlayerAdmin",
+      "room.kickPlayer",
+      "room.clearBan",
+      "room.startGame",
+      "room.stopGame",
+      "room.pauseGame",
+      "room.setTimeLimit",
+      "room.setScoreLimit",
+    ]) {
+      this.responses.set(method, () => ({ queued: true }));
+    }
   }
 
   public setResponse(method: string, handler: RequestHandler): void {

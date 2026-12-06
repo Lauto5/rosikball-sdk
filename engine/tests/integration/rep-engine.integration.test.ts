@@ -72,6 +72,26 @@ describe.skipIf(!enabled)("REP Engine integration", () => {
         const players = await client.request<unknown[]>("room.getPlayers");
         expect(Array.isArray(players)).toBe(true);
 
+        await expect(
+          client.request("room.sendAnnouncement", {
+            message: "REP integration announcement",
+            options: { type: "info", bold: true },
+          }),
+        ).resolves.toEqual({ queued: true });
+        await expect(client.request("room.sendChat", { message: "REP integration chat" })).resolves.toEqual({
+          queued: true,
+        });
+        await expect(client.request("room.setTimeLimit", { minutes: 5 })).resolves.toEqual({ queued: true });
+        await expect(client.request("room.setScoreLimit", { goals: 3 })).resolves.toEqual({ queued: true });
+        await expect(client.request("room.startGame")).resolves.toEqual({ queued: true });
+        await expect(client.request("room.stopGame")).resolves.toEqual({ queued: true });
+        await expect(
+          client.request("room.setPlayerTeam", { playerId: "missing-player", team: "red" }),
+        ).rejects.toMatchObject({ code: "PLAYER_NOT_FOUND" });
+        await expect(
+          client.request("room.setPlayerAdmin", { playerId: "missing-player", admin: true }),
+        ).rejects.toMatchObject({ code: "PLAYER_NOT_FOUND" });
+
         await expect(client.request("room.close")).resolves.toEqual({ closed: true });
         await expect(client.request("engine.getStatus")).resolves.toMatchObject({
           state: "READY",
