@@ -21,15 +21,17 @@
   "sideEffects": false,
   "scripts": {
     "dev": "bun --watch src/index.ts",
-    "test": "vitest run",
+    "test": "bun run build:engine && vitest run",
     "test:watch": "vitest",
+    "test:integration": "bun run build:engine && RUN_SDK_INTEGRATION=1 vitest run tests/integration",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
-    "typecheck": "tsc --noEmit",
-    "build": "bun run clean && bun run build:js && bun run build:types",
+    "typecheck": "bun run build:engine && tsc --noEmit",
+    "build": "bun run clean && bun run build:engine && bun run build:js && bun run build:types",
     "build:js": "bun build ./src/index.ts --outfile ./dist/index.js --format esm --target node && bun build ./src/index.ts --outfile ./dist/index.cjs --format cjs --target node",
     "build:types": "tsc -p tsconfig.build.json",
-    "clean": "rm -rf dist"
+    "clean": "rm -rf dist",
+    "build:engine": "cd engine && bun run build"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
@@ -41,6 +43,12 @@
     "vitest": "^5.1.2"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=20.19.0"
+  },
+  "workspaces": [
+    "engine"
+  ],
+  "dependencies": {
+    "@rosikball/engine": "workspace:*"
   }
 }

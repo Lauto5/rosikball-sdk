@@ -4,7 +4,7 @@
 
 <escape> </escape>
 
-> **Project status:** Early Development — SDK foundation complete; RosikBall Engine MVP boots the official host in Node.js and exposes the REP v1 local protocol.
+> **Project status:** Early Development — the public `RosikBall` SDK, the Node.js Engine process manager and REP v1 are implemented and validated against the official host. Packaging and npm distribution are still pending.
 
 ## 1. Overview
 
@@ -23,19 +23,22 @@ The SDK should provide a developer experience similar to:
 ```typescript
 import { RosikBall } from "rosikball-sdk";
 
-const room = await RosikBall.create({
+const rosikball = new RosikBall();
+
+const room = await rosikball.createRoom({
   name: "My RosikBall Room",
-  maxPlayers: 16
+  maxPlayers: 16,
 });
 
 room.on("playerJoin", (player) => {
   console.log(`${player.name} joined the room`);
 });
 
-await room.start();
+console.log(room.link);
+await rosikball.close();
 ```
 
-This is an illustrative example of the intended API, not an implemented or finalized contract.
+This is the implemented API contract for the first public SDK slice. See [`docs/sdk/public-api.md`](docs/sdk/public-api.md) for the full reference.
 
 The final API must be designed based on the actual capabilities and constraints of the official RosikBall scripting API.
 
@@ -234,11 +237,9 @@ The initial SDK targets TypeScript and JavaScript developers.
 
 ### Runtime compatibility
 
-Bun is not automatically the required runtime for end users.
-
-Avoid unnecessary dependencies on Bun-specific APIs.
-
-The SDK should aim to support the modern JavaScript ecosystem, including Node.js, provided its eventual runtime integration permits it.
+- The **consumer application** can run on Node.js >= 20.19 or Bun; both paths have been validated.
+- The **Engine child process always runs on Node.js >= 20.19**, even when the consumer uses Bun. The SDK resolves a real Node.js executable, rejects Bun shims and passes `--experimental-network-imports` explicitly.
+- `nodePath`, `enginePath`, `startupTimeout`, `shutdownTimeout` and `logLevel` are the supported overrides.
 
 ### Distribution
 
@@ -294,7 +295,7 @@ TypeScript Application
  RosikBall Room
 ```
 
-REP v1 is implemented in `engine/` and documented in [`docs/rep/protocol.md`](docs/rep/protocol.md): authenticated local WebSocket transport, versioned envelopes, five initial methods, real room events with per-connection sequences, stable error codes, message limits and heartbeat.
+REP v1 is implemented in `engine/` and documented in [`docs/rep/protocol.md`](docs/rep/protocol.md): authenticated loopback WebSocket transport, versioned envelopes, six methods including `room.create`, real room events with per-connection sequences, stable error codes, message limits and heartbeat. Engine startup uses a private Node.js IPC handshake that carries the host, port, token and protocol version; tokens are never logged or passed as process arguments.
 
 ### Important consistency requirement
 
@@ -430,11 +431,14 @@ bun install
 # Run in development mode
 bun run dev
 
-# Run tests
+# Run tests (unit; the real integration test is skipped)
 bun run test
 
 # Run tests in watch mode
 bun run test:watch
+
+# Run the real end-to-end SDK integration (official host + network)
+bun run test:integration
 
 # Run lint
 bun run lint
@@ -450,6 +454,7 @@ cd engine
 bun install
 bun run typecheck
 bun run test
+bun run build
 bun run smoke
 ```
 
@@ -463,6 +468,9 @@ Recommended documentation:
 
 ```text
 docs/
+│
+├── sdk/
+│   └── public-api.md
 │
 ├── architecture/
 │   ├── system-architecture.md
@@ -559,12 +567,12 @@ When requirements are ambiguous, identify the ambiguity and request clarificatio
 
 ### Phase 5 — SDK Implementation
 
-- [ ] Implement communication adapters.
-- [ ] Implement application use cases.
-- [ ] Implement public API.
-- [ ] Add integration tests.
-- [ ] Validate JavaScript and TypeScript consumption.
-- [ ] Prepare initial npm release.
+- [x] Implement communication adapters.
+- [x] Implement application use cases.
+- [x] Implement public API.
+- [x] Add unit and real integration tests.
+- [x] Validate JavaScript and TypeScript consumption from Node.js and Bun.
+- [ ] Decide Engine packaging and publish the initial npm release.
 
 ---
 

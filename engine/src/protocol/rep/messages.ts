@@ -28,6 +28,13 @@ export interface RepResponse {
   error?: RepErrorPayload;
 }
 
+export interface RepRoomCreateParams {
+  roomName: string;
+  maxPlayers?: number;
+  password?: string;
+  public?: boolean;
+}
+
 export interface RepEvent {
   protocol: typeof REP_PROTOCOL;
   version: RepProtocolVersion;

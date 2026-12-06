@@ -30,6 +30,7 @@ function operations(overrides: Partial<RepEngineOperations> = {}): RepEngineOper
     getStatus: () => ({ state: "RUNNING", roomCreated: true, connected: true }),
     getRoomInfo: () => room,
     getPlayers: () => players,
+    createRoom: vi.fn(async () => undefined),
     closeRoom: vi.fn(async () => undefined),
     ...overrides,
   };
@@ -54,6 +55,41 @@ describe("RepRequestHandler", () => {
       ok: true,
       result: [expect.objectContaining({ id: "p1", name: "Player" })],
     });
+  });
+
+  it("creates a validated room and returns its real info", async () => {
+    const roomRef: { room: RoomInfo | null } = { room: null };
+    const createRoom = vi.fn(async () => {
+      roomRef.room = {
+        roomCode: "ABCDE",
+        roomLink: "https://example.test/?join=ABCDE",
+        gameRunning: false,
+        playerCount: 0,
+      };
+    });
+    const handler = new RepRequestHandler(
+      operations({
+        createRoom,
+        getRoomInfo: () => roomRef.room,
+        getPlayers: () => (roomRef.room ? [] : null),
+      }),
+    );
+    const response = await handler.handle(
+      request("room.create", { roomName: "Test room", maxPlayers: 16, public: false }),
+    );
+    expect(response.ok).toBe(true);
+    expect(createRoom).toHaveBeenCalledWith({ roomName: "Test room", maxPlayers: 16, public: false });
+
+    const duplicate = await handler.handle(request("room.create", { roomName: "Again" }));
+    expect(duplicate.ok).toBe(false);
+    expect(duplicate.error).toMatchObject({ code: "ROOM_ALREADY_EXISTS" });
+  });
+
+  it("rejects invalid room.create params", async () => {
+    const handler = new RepRequestHandler(operations({ getRoomInfo: () => null, getPlayers: () => null }));
+    const response = await handler.handle(request("room.create", { roomName: "", maxPlayers: 1 }));
+    expect(response.ok).toBe(false);
+    expect(response.error).toMatchObject({ code: "INVALID_PARAMS" });
   });
 
   it("returns ROOM_NOT_FOUND when there is no room", async () => {

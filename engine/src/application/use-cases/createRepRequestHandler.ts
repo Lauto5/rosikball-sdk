@@ -1,6 +1,7 @@
 import {
   createRepErrorResponse,
   createRepResponse,
+  parseRoomCreateParams,
   RepError,
   type RepRequest,
   type RepResponse,
@@ -22,6 +23,15 @@ export class RepRequestHandler {
     this.methods = new Map<string, MethodHandler>([
       ["engine.ping", () => ({ pong: true, timestamp: Date.now() })],
       ["engine.getStatus", () => this.operations.getStatus()],
+      ["room.create", async (params) => {
+        if (this.operations.getRoomInfo()) {
+          throw new RepError("ROOM_ALREADY_EXISTS", "This engine instance already owns a room.");
+        }
+        await this.operations.createRoom(parseRoomCreateParams(params));
+        const info = this.operations.getRoomInfo();
+        if (!info) throw new RepError("INTERNAL_ERROR", "The room was created but is not available.");
+        return info;
+      }],
       ["room.getInfo", () => {
         const info = this.operations.getRoomInfo();
         if (!info) throw new RepError("ROOM_NOT_FOUND", "There is no active room.");

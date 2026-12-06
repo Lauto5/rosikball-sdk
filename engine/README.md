@@ -6,7 +6,7 @@ This package is intentionally independent from the public SDK. It also contains 
 
 ## Status
 
-Engine bootstrap + REP vertical slice (specs `.opencode/steps/2.md` and `.opencode/steps/3.md`). Native Node.js execution, real WebRTC room creation, authenticated local WebSocket transport, typed requests and real room events are implemented. It is an MVP, not production-ready.
+Engine bootstrap + REP v1 + SDK child-process entrypoint (specs `.opencode/steps/2.md`, `3.md` and `4.md`). Native Node.js execution, real WebRTC room creation, authenticated loopback WebSocket transport, typed requests, real room events and the IPC bootstrap/shutdown handshake are implemented. Room creation from configuration (`room.create`) is exposed through REP. It is an MVP, not production-ready.
 
 See [`docs/rep/protocol.md`](../docs/rep/protocol.md) for the full REP contract.
 
@@ -75,7 +75,29 @@ await client.disconnect();
 await engine.close();
 ```
 
-The server binds only to `127.0.0.1`, authenticates the first message with a per-instance random token, requires authentication before requests, enforces message-size limits and heartbeat, and broadcasts verified official room events (`room.playerJoin`, `room.playerLeave`, `room.gameStart`, `room.gameStop`).
+The server binds only to `127.0.0.1`, authenticates the first message with a per-instance random token, requires authentication before requests, enforces message-size limits and heartbeat, and broadcasts verified official room events (`room.playerJoin`, `room.playerLeave`, `room.gameStart`, `room.gameStop`). REP also exposes `room.create` for the public SDK.
+
+### Child-process entrypoint
+
+`src/bin/engine-server.ts` initializes the engine, starts the REP server and publishes the bootstrap over Node.js IPC:
+
+```ts
+interface EngineBootstrapInfo {
+  host: "127.0.0.1";
+  port: number;
+  token: string;
+  protocolVersion: 1;
+}
+```
+
+It only publishes after the REP server is listening. The parent can request shutdown with an IPC `{ type: "rosikball-engine/shutdown" }` message; the child also handles `SIGTERM` and `SIGINT`. When no IPC channel exists it falls back to a delimited stdout line (`##ROSIKBALL_ENGINE_BOOTSTRAP##...`), which the public SDK does not use because it always spawns with IPC.
+
+Build and run:
+
+```bash
+bun run build   # emits dist/ (ESM + declarations)
+bun run serve   # runs the IPC entrypoint directly through tsx
+```
 
 ## How it works
 
@@ -106,6 +128,7 @@ Official application scripts, scenes, maps and assets are loaded from the offici
 npm run typecheck
 npm run test              # unit tests; integration tests are skipped
 npm run test:integration  # real official host + real RepClient (network)
+npm run build             # dist/ package output
 ```
 
 The integration tests that boot the real host are opt-in (`RUN_ENGINE_INTEGRATION=1` + network); see `tests/integration/`.
