@@ -337,10 +337,13 @@ export class Element extends SimpleEventTarget {
     return child;
   }
 
-  public append(child: Element | string): Element {
-    const node = typeof child === "string" ? new Element("#text", this.ownerDocument) : child;
-    if (typeof child === "string") node.textContent = child;
-    return this.appendChild(node);
+  public append(...children: Array<Element | string>): Element {
+    for (const child of children) {
+      const node = typeof child === "string" ? new Element("#text", this.ownerDocument) : child;
+      if (typeof child === "string") node.textContent = child;
+      this.appendChild(node);
+    }
+    return this;
   }
 
   public before(...nodes: Element[]): void {
@@ -443,6 +446,10 @@ export class Element extends SimpleEventTarget {
 
   public get childNodes(): Element[] {
     return this.children;
+  }
+
+  public get childElementCount(): number {
+    return this.children.length;
   }
 
   public get options(): Element[] {
@@ -632,6 +639,10 @@ export class Document extends SimpleEventTarget {
     const element = new Element("#text", this);
     element.textContent = String(text);
     return element;
+  }
+
+  public createDocumentFragment(): Element {
+    return new Element("#document-fragment", this);
   }
 
   public getElementById(id: string): Element | null {

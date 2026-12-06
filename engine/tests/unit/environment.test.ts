@@ -37,6 +37,25 @@ describe("HeadlessEnvironment", () => {
     expect((globalThis as Record<string, unknown>).RTCPeerConnection).toBe(FakePeerConnection);
   });
 
+
+  it("supports the DOM fragment and multi-node append APIs used by the chat UI", () => {
+    environment = new HeadlessEnvironment({ dependencies });
+    const window = environment.createWindow();
+    const document = window.document as unknown as {
+      createElement(tag: string): Element;
+      createTextNode(text: string): Element;
+      createDocumentFragment(): Element;
+    };
+
+    const fragment = document.createDocumentFragment();
+    const span = document.createElement("span");
+    fragment.append(document.createTextNode("host"), span);
+
+    expect(fragment.childElementCount).toBe(2);
+    expect(fragment.children[0]?.textContent).toBe("host");
+    expect(fragment.children[1]).toBe(span);
+  });
+
   it("returns the same window on repeated calls", () => {
     environment = new HeadlessEnvironment({ dependencies });
     expect(environment.createWindow()).toBe(environment.createWindow());
