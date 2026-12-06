@@ -1,6 +1,6 @@
 # REP — RosikBall Engine Protocol v1
 
-REP is the versioned JSON protocol used by external consumers to talk to the RosikBall Engine over a local WebSocket. It is deliberately small: it exposes only the operations needed by the first vertical slice and never forwards arbitrary host methods.
+REP is the versioned JSON protocol used by external consumers to talk to the RosikBall Engine over a local WebSocket. It exposes only verified lifecycle, query, room control and event operations; it never forwards arbitrary host methods.
 
 ```text
 Consumer Application
@@ -119,6 +119,17 @@ Error response:
 | `room.getInfo` | `{ roomCode, roomLink, gameRunning, playerCount }` |
 | `room.getPlayers` | `PlayerSnapshot[]` |
 | `room.close` | `{ "closed": boolean }`; idempotent, `false` when no room exists |
+| `room.sendAnnouncement` | `{ "queued": boolean }` |
+| `room.sendChat` | `{ "queued": boolean }` |
+| `room.setPlayerTeam` | `{ "queued": boolean }` |
+| `room.setPlayerAdmin` | `{ "queued": boolean }` |
+| `room.kickPlayer` | `{ "queued": boolean }` |
+| `room.clearBan` | `{ "queued": boolean }` |
+| `room.startGame` | `{ "queued": boolean }` |
+| `room.stopGame` | `{ "queued": boolean }` |
+| `room.pauseGame` | `{ "queued": boolean }` |
+| `room.setTimeLimit` | `{ "queued": boolean }` |
+| `room.setScoreLimit` | `{ "queued": boolean }` |
 
 `engine.getStatus.state` is one of `STOPPED`, `STARTING`, `READY`, `RUNNING`, `STOPPING`. `connected` means the official room has published a join link.
 
@@ -160,6 +171,37 @@ interface PlayerSnapshot {
 
 `room.getInfo` and `room.getPlayers` return `ROOM_NOT_FOUND` when there is no active room.
 
+### Room control
+
+These operations map to verified methods of the official `RosikRoom`. The host queues actions and applies them on the next tick, so `queued: true` is an acceptance acknowledgement, **not** proof that the action has already taken effect. `queued: false` means the host declined the action or there was no transition to make.
+
+```json
+{ "message": "Welcome", "targetId": "p1", "options": { "type": "info", "color": "#ffd166", "bold": true } }
+{ "message": "Host chat", "targetId": null }
+{ "playerId": "p1", "team": "blue" }
+{ "playerId": "p1", "admin": true }
+{ "playerId": "p1", "reason": "spam", "ban": true }
+{ "playerId": "p1" }
+{ "paused": true, "by": "Host" }
+{ "minutes": 5 }
+{ "goals": 3 }
+```
+
+| Method | Parameters |
+| --- | --- |
+| `room.sendAnnouncement` | `message` (non-empty, max 1000); optional `targetId`; optional `options` with `color` (max 32), `bold`, `type` (`info`/`success`/`warning`/`error`), `line`. |
+| `room.sendChat` | `message` (non-empty, max 1000); optional `targetId`. |
+| `room.setPlayerTeam` | `playerId`; `team` is `red`, `blue` or `spec`. |
+| `room.setPlayerAdmin` | `playerId`; boolean `admin`. |
+| `room.kickPlayer` | `playerId`; optional `reason` (max 100); optional boolean `ban` (default `false`). |
+| `room.clearBan` | `playerId`. The player may be offline. |
+| `room.startGame` / `room.stopGame` | No params (omitted or `{}`). `startGame` starts or restarts, matching the host. |
+| `room.pauseGame` | Optional boolean `paused` (default `true`); optional `by` (max 20). |
+| `room.setTimeLimit` | Integer `minutes`, `0–99`. |
+| `room.setScoreLimit` | Integer `goals`, `0–99`. |
+
+Targeted messages and player operations validate the player against the current room and return `PLAYER_NOT_FOUND` when the id is absent. Unknown fields and invalid values return `INVALID_PARAMS`. If a host build lacks a method, REP returns `UNSUPPORTED_OPERATION`.
+
 ## Events
 
 Server-to-client event:
@@ -182,8 +224,12 @@ Implemented events (verified against the official `room-script.mjs` callbacks):
 | --- | --- |
 | `room.playerJoin` | `PlayerSnapshot` |
 | `room.playerLeave` | `{ player: PlayerSnapshot, reason?: string }` |
+| `room.playerTeamChange` | `{ player: PlayerSnapshot, byPlayer: PlayerSnapshot \| null }` |
+| `room.playerAdminChange` | `{ player: PlayerSnapshot, byPlayer: PlayerSnapshot \| null }` |
 | `room.gameStart` | `{ player: PlayerSnapshot \| null }` |
 | `room.gameStop` | `{ player: PlayerSnapshot \| null }` |
+| `room.gamePause` | `{ player: PlayerSnapshot \| null }` |
+| `room.gameUnpause` | `{ player: PlayerSnapshot \| null }` |
 
 `sequence` is incremental **per connection**, starting at `0`. A client that sees a gap knows it lost events and should request fresh state (`engine.getStatus`, `room.getInfo`, `room.getPlayers`). REP v1 has no replay or persistence.
 
@@ -202,6 +248,9 @@ Implemented events (verified against the official `room-script.mjs` callbacks):
 | `ENGINE_NOT_READY` | The requested operation is unavailable in the current lifecycle state. |
 | `ROOM_NOT_FOUND` | No active room. |
 | `ROOM_ALREADY_EXISTS` | `room.create` was called while the engine already owns a room. |
+| `PLAYER_NOT_FOUND` | A player id is not in the current room; `details.playerId` repeats the safe id. |
+| `ROOM_ACTION_REJECTED` | The host explicitly rejected a room action. |
+| `UNSUPPORTED_OPERATION` | The running host does not expose the requested operation. |
 | `INTERNAL_ERROR` | Unexpected engine failure; internal details are not exposed. |
 | `MESSAGE_TOO_LARGE` | Message exceeds the transport limit. |
 | `NOT_CONNECTED` | Client-side: request attempted while disconnected. |
@@ -242,6 +291,8 @@ await client.connect();
 
 const status = await client.request("engine.getStatus");
 const players = await client.request("room.getPlayers");
+await client.request("room.sendAnnouncement", { message: "Welcome", options: { type: "info" } });
+await client.request("room.startGame");
 
 client.on("room.playerJoin", (player, meta) => {
   console.log(meta.sequence, player);

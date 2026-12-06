@@ -6,7 +6,7 @@ This package is intentionally independent from the public SDK. It also contains 
 
 ## Status
 
-Engine bootstrap + REP v1 + SDK child-process entrypoint (specs `.opencode/steps/2.md`, `3.md` and `4.md`). Native Node.js execution, real WebRTC room creation, authenticated loopback WebSocket transport, typed requests, real room events and the IPC bootstrap/shutdown handshake are implemented. Room creation from configuration (`room.create`) is exposed through REP. It is an MVP, not production-ready.
+Engine bootstrap + REP v1 + SDK child-process entrypoint + verified room control (specs `.opencode/steps/2.md` through `5.md`). Native Node.js execution, real WebRTC room creation, authenticated loopback WebSocket transport, typed requests, real room events and the IPC bootstrap/shutdown handshake are implemented. REP exposes room creation plus verified announcements, chat, team/admin changes, kick/ban clearing, start/stop/pause and time/score limits. It is an MVP, not production-ready.
 
 See [`docs/rep/protocol.md`](../docs/rep/protocol.md) for the full REP contract.
 
@@ -69,13 +69,17 @@ await client.connect();
 
 const status = await client.request("engine.getStatus");
 const players = await client.request("room.getPlayers");
+await client.request("room.sendAnnouncement", { message: "Welcome", options: { type: "info" } });
+await client.request("room.startGame");
 client.on("room.playerJoin", (player, meta) => console.log(meta.sequence, player));
 
 await client.disconnect();
 await engine.close();
 ```
 
-The server binds only to `127.0.0.1`, authenticates the first message with a per-instance random token, requires authentication before requests, enforces message-size limits and heartbeat, and broadcasts verified official room events (`room.playerJoin`, `room.playerLeave`, `room.gameStart`, `room.gameStop`). REP also exposes `room.create` for the public SDK.
+The server binds only to `127.0.0.1`, authenticates the first message with a per-instance random token, requires authentication before requests, enforces message-size limits and heartbeat, and broadcasts verified official room events (`room.playerJoin`, `room.playerLeave`, `room.playerTeamChange`, `room.playerAdminChange`, `room.gameStart`, `room.gameStop`, `room.gamePause`, `room.gameUnpause`). REP also exposes `room.create` and the verified room control methods for the public SDK.
+
+Control actions are queued by the official host for the next tick. REP replies `{ "queued": true }` for acceptance and `{ "queued": false }` when the host declines or no transition is possible; it never claims that the action has already been applied.
 
 ### Child-process entrypoint
 
@@ -108,7 +112,7 @@ bun run serve   # runs the IPC entrypoint directly through tsx
    - Ammo preload paths to the cached local files.
 3. `loadRosikBallHost` imports the cached bootstrap, waits for `window.RosikRoom`, and wraps it.
 4. `SingleRoomManager` creates exactly one room, subscribes to its official callbacks, and closes it through the official internal `_close()` hook.
-5. `RepWebSocketServer` exposes the local REP transport; `RepRequestHandler` maps only the five allowed methods to engine operations; `RepClient` correlates requests and dispatches events.
+5. `RepWebSocketServer` exposes the local REP transport; `RepRequestHandler` maps only the explicitly allowed lifecycle, query and control methods to engine operations; `RepClient` correlates requests and dispatches events.
 
 Official application scripts, scenes, maps and assets are loaded from the official origin at runtime; none are bundled or redistributed.
 
