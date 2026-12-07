@@ -27,7 +27,13 @@ function operations(overrides: Partial<RepEngineOperations> = {}): RepEngineOper
     { id: "p1", name: "Player", team: "red", admin: true, owner: false, bot: false, verified: false },
   ];
   return {
-    getStatus: () => ({ state: "RUNNING", roomCreated: true, connected: true }),
+    getStatus: () => ({
+      state: "RUNNING",
+      roomCreated: true,
+      connected: true,
+      runtime: "chromium",
+      runtimeHealth: { runtime: "chromium", status: "READY", healthy: true, failureDetection: "guaranteed" },
+    }),
     getRoomInfo: () => room,
     getPlayers: () => players,
     createRoom: vi.fn(async () => undefined),
@@ -56,7 +62,13 @@ describe("RepRequestHandler", () => {
 
   it("returns engine status", async () => {
     const response = await new RepRequestHandler(operations()).handle(request("engine.getStatus"));
-    expect(response.result).toEqual({ state: "RUNNING", roomCreated: true, connected: true });
+    expect(response.result).toEqual({
+      state: "RUNNING",
+      roomCreated: true,
+      connected: true,
+      runtime: "chromium",
+      runtimeHealth: { runtime: "chromium", status: "READY", healthy: true, failureDetection: "guaranteed" },
+    });
   });
 
   it("returns room info and player snapshots", async () => {

@@ -15,7 +15,7 @@ describe.skipIf(!enabled)("REP Engine integration", () => {
   it(
     "serves status, room info, players, close and events through a real REP client",
     async () => {
-      const engine = new RosikBallEngine({ search: "?headless=1" });
+      const engine = new RosikBallEngine({ runtime: "node", search: "?headless=1" });
       let client: RepClient | null = null;
       try {
         await engine.initialize();
@@ -44,10 +44,10 @@ describe.skipIf(!enabled)("REP Engine integration", () => {
         });
 
         const deadline = Date.now() + 30_000;
-        while (!room.getRoomLink() && Date.now() < deadline) {
+        while (!room.getInfo().roomLink && Date.now() < deadline) {
           await new Promise((resolve) => setTimeout(resolve, 500));
         }
-        expect(room.getRoomLink()).toBeTruthy();
+        expect(room.getInfo().roomLink).toBeTruthy();
 
         const status = (await client.request("engine.getStatus")) as {
           state: string;
@@ -64,8 +64,8 @@ describe.skipIf(!enabled)("REP Engine integration", () => {
           gameRunning: boolean;
           playerCount: number;
         };
-        expect(info.roomCode).toBe(room.getRoomCode());
-        expect(info.roomLink).toBe(room.getRoomLink());
+        expect(info.roomCode).toBe(room.getInfo().roomCode);
+        expect(info.roomLink).toBe(room.getInfo().roomLink);
         expect(typeof info.gameRunning).toBe("boolean");
         expect(info.playerCount).toBeGreaterThanOrEqual(0);
 

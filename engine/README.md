@@ -1,6 +1,6 @@
 # RosikBall Engine
 
-Native Node.js runtime that executes the **official** RosikBall host without a browser, Chromium, Puppeteer, Playwright, or Selenium. It provides the minimum browser-compatible environment required by the official PlayCanvas application and exposes a small lifecycle/room API.
+Runtime-agnostic Engine for the **official** RosikBall host. It supports a Chromium headless runtime and an experimental native Node.js runtime behind the same `HostRuntimePort` / `HostRoomPort` contracts, and exposes a small lifecycle/room API plus REP v1.
 
 This package is intentionally independent from the public SDK. It also contains the REP v1 server and a reusable `RepClient` for local communication.
 
@@ -14,7 +14,8 @@ See [`docs/rep/protocol.md`](../docs/rep/protocol.md) for the full REP contract.
 
 - Node.js `>= 20.19.0` (developed against 20.19.2).
 - Network access to `https://rosikball.com` **or** a local mirror of the official bootstrap.
-- Run Node with `--experimental-network-imports` because the official application scripts are `https://` ES modules.
+- Chromium runtime (default): Chrome/Chromium via `ROSIKBALL_CHROMIUM_EXECUTABLE` or Playwright's browser registry.
+- Native Node.js runtime: run Node with `--experimental-network-imports` because the official application scripts are `https://` ES modules.
 
 ```bash
 node --experimental-network-imports --import tsx/esm src/smoke.ts
@@ -41,17 +42,19 @@ Dependencies and justification:
 ```ts
 import { RosikBallEngine } from "@rosikball/engine";
 
-const engine = new RosikBallEngine({ search: "?headless=1" });
+const engine = new RosikBallEngine({ runtime: "chromium", search: "?headless=1" });
 
 await engine.initialize();
 const room = await engine.createRoom({ roomName: "My room", maxPlayers: 12, public: false });
+const info = room.getInfo();
 
-console.log(room.getRoomCode(), room.getRoomLink());
+console.log(info.roomCode, info.roomLink);
 
-await engine.close();
+await engine.closeRoom(); // runtime stays READY and reusable
+await engine.close();     // closes the room and destroys the runtime
 ```
 
-Lifecycle: `STOPPED → STARTING → READY → RUNNING → STOPPING → STOPPED`.
+Lifecycle: `STOPPED → STARTING → READY → RUNNING → READY → ... → STOPPING → STOPPED`. A fatal runtime failure moves the engine to `FAILED`; call `close()` to release resources before initializing again. The default runtime is `chromium`; set `runtime: "node"` explicitly for the native Node.js adapter.
 
 ### REP server and client
 
@@ -94,7 +97,7 @@ interface EngineBootstrapInfo {
 }
 ```
 
-It only publishes after the REP server is listening. The parent can request shutdown with an IPC `{ type: "rosikball-engine/shutdown" }` message; the child also handles `SIGTERM` and `SIGINT`. When no IPC channel exists it falls back to a delimited stdout line (`##ROSIKBALL_ENGINE_BOOTSTRAP##...`), which the public SDK does not use because it always spawns with IPC.
+It only publishes after the REP server is listening. The parent can request shutdown with an IPC `{ type: "rosikball-engine/shutdown" }` message; the child also handles `SIGTERM` and `SIGINT`. The bootstrap token is only ever sent over IPC: if the process has no IPC channel it refuses to start rather than printing the token to stdout.
 
 Build and run:
 

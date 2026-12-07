@@ -1,4 +1,4 @@
-import type { EngineBootstrapInfo } from "@rosikball/engine/process";
+import type { EngineBootstrapInfo } from "../../../src/application/ports/EngineBootstrapInfo.js";
 import type { RepClientOptions, RepEventListener } from "@rosikball/engine/client";
 import { describe, expect, it, vi } from "vitest";
 

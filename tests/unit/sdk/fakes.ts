@@ -1,4 +1,4 @@
-import type { EngineBootstrapInfo } from "@rosikball/engine/process";
+import type { EngineBootstrapInfo } from "../../../src/application/ports/EngineBootstrapInfo.js";
 
 import type { EngineExitInfo, EngineProcessPort } from "../../../src/application/ports/EngineProcessPort";
 import type { RepConnectionPort } from "../../../src/application/ports/RepConnectionPort";

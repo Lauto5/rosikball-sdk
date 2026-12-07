@@ -39,8 +39,8 @@ describe.skipIf(!enabled)("Chromium host integration", () => {
         maxPlayers: 8,
         public: false,
       });
-      expect(room.getRoomCode().length).toBeGreaterThan(0);
-      expect(room.getRoomLink()).toMatch(/^https:\/\/rosikball\.com\/\?join=/);
+      expect(room.getInfo().roomCode.length).toBeGreaterThan(0);
+      expect(room.getInfo().roomLink).toMatch(/^https:\/\/rosikball\.com\/\?join=/);
 
       clientBrowser = await chromium.launch({ executablePath, headless: true });
       const clientPage = await clientBrowser.newPage();
@@ -57,7 +57,7 @@ describe.skipIf(!enabled)("Chromium host integration", () => {
         { timeout: 60_000, polling: 250 },
       );
 
-      const roomCode = room.getRoomCode();
+      const roomCode = room.getInfo().roomCode;
       await clientPage.evaluate((code) => {
         (window as unknown as Record<string, any>).rosikball.joinRoom(
           code,
@@ -95,10 +95,13 @@ describe.skipIf(!enabled)("Chromium host integration", () => {
       expect(engine.getPlayers()?.length ?? 0).toBeGreaterThan(0);
 
       await expect(
-        room.sendAnnouncement!("Chromium integration announcement", null, {
-          type: "info",
+        room.executeAction({
+          type: "sendAnnouncement",
+          message: "Chromium integration announcement",
+          targetId: null,
+          options: { type: "info" },
         }),
-      ).resolves.toBe(true);
+      ).resolves.toEqual({ queued: true });
     } finally {
       await clientBrowser?.close();
       await engine.close();

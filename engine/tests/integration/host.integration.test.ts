@@ -16,7 +16,7 @@ describe.skipIf(!enabled)("official host integration", () => {
   it(
     "boots the host, creates a room and shuts down",
     async () => {
-      const engine = new RosikBallEngine({ search: "?headless=1" });
+      const engine = new RosikBallEngine({ runtime: "node", search: "?headless=1" });
       try {
         await engine.initialize();
         expect(engine.getState()).toBe("READY");
@@ -28,12 +28,12 @@ describe.skipIf(!enabled)("official host integration", () => {
         });
 
         const deadline = Date.now() + 30_000;
-        while (!room.getRoomLink() && Date.now() < deadline) {
+        while (!room.getInfo().roomLink && Date.now() < deadline) {
           await new Promise((resolve) => setTimeout(resolve, 500));
         }
 
-        expect(room.getRoomCode().length).toBeGreaterThan(0);
-        expect(room.getRoomLink()).toBeTruthy();
+        expect(room.getInfo().roomCode.length).toBeGreaterThan(0);
+        expect(room.getInfo().roomLink).toBeTruthy();
         expect(engine.getState()).toBe("RUNNING");
       } finally {
         await engine.close();

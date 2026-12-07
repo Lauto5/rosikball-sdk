@@ -1,3 +1,15 @@
+import type {
+  RoomAnnouncementOptions,
+  RoomConfig,
+  RoomTeam,
+} from "../../application/ports/contracts.js";
+
+export type RosikRoomConfiguration = RoomConfig;
+
+export type RosikTeam = RoomTeam;
+
+export type RosikAnnouncementOptions = RoomAnnouncementOptions;
+
 export interface RosikPlayer {
   id: string;
   name: string;
@@ -8,27 +20,6 @@ export interface RosikPlayer {
   bot?: boolean;
   verified?: boolean;
   [key: string]: unknown;
-}
-
-export interface RosikRoomConfiguration {
-  roomName?: string;
-  password?: string;
-  maxPlayers?: number;
-  public?: boolean;
-  field?: string;
-  map?: unknown;
-  noPlayer?: boolean;
-  ranked?: unknown;
-  [key: string]: unknown;
-}
-
-export type RosikTeam = "red" | "blue" | "spec";
-
-export interface RosikAnnouncementOptions {
-  color?: string;
-  bold?: boolean;
-  type?: "info" | "success" | "warning" | "error";
-  line?: boolean;
 }
 
 export interface RosikRoom {

@@ -34,12 +34,12 @@ async function shutdown(code = 0): Promise<void> {
 }
 
 function send(message: unknown): void {
-  if (typeof process.send === "function") {
-    process.send(message);
-    return;
+  if (typeof process.send !== "function") {
+    throw new Error(
+      "The RosikBall Engine requires an IPC channel to publish its bootstrap token.",
+    );
   }
-  const line = `##ROSIKBALL_ENGINE_BOOTSTRAP##${JSON.stringify(message)}`;
-  process.stdout.write(`${line}\n`);
+  process.send(message);
 }
 
 async function main(): Promise<void> {
