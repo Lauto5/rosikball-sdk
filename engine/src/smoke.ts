@@ -4,7 +4,9 @@ import { RosikBallEngine } from "./Engine.js";
  * Manual smoke test. Requires network access and:
  *   node --experimental-network-imports --import tsx/esm src/smoke.ts
  */
-const engine = new RosikBallEngine({ search: "?headless=1" });
+const runtime =
+  process.env.ROSIKBALL_RUNTIME === "node" ? "node" : "chromium";
+const engine = new RosikBallEngine({ runtime, search: "?headless=1" });
 let closing = false;
 
 async function shutdown(): Promise<void> {
@@ -29,14 +31,15 @@ try {
 
   const deadline = Date.now() + 30_000;
   while (Date.now() < deadline) {
-    const link = room.getRoomLink();
+    const link = room.getInfo().roomLink;
     if (link) break;
     await new Promise((resolve) => setTimeout(resolve, 500));
   }
 
-  console.log("[smoke] room code:", room.getRoomCode());
-  console.log("[smoke] room link:", room.getRoomLink());
-  console.log("[smoke] running:", room.isGameRunning());
+  const info = room.getInfo();
+  console.log("[smoke] room code:", info.roomCode);
+  console.log("[smoke] room link:", info.roomLink);
+  console.log("[smoke] running:", info.gameRunning);
   console.log("[smoke] keeping the room alive for 30 s…");
   await new Promise((resolve) => setTimeout(resolve, 30_000));
   console.log("[smoke] shutting down…");

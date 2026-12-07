@@ -1,18 +1,34 @@
 import {
+  HostOperationError,
   RepServerError,
+  RoomClosedError,
   RuntimeInitializationError,
   RuntimeShutdownError,
+  UnsupportedHostOperationError,
 } from "./errors.js";
 import {
   createRepRequestHandler,
   type EngineStatus,
   type RepEngineOperations,
 } from "./application/index.js";
+import type {
+  FailureDetectionCapability,
+  HostRoomAction,
+  RuntimeHealth,
+  RuntimeType,
+  RoomConfig,
+} from "./application/ports/index.js";
+import type { HostRoomPort } from "./application/ports/index.js";
+import type { HostRuntimePort } from "./application/ports/index.js";
 import {
-  readPlayers,
-  readRoomInfo,
-  type PlayerSnapshot,
-  type RoomInfo,
+  DEFAULT_RUNTIME,
+  createHostRuntime,
+  type RuntimeFactoryOptions,
+} from "./composition/RuntimeFactory.js";
+import { engineLog } from "./diagnostics/logger.js";
+import type {
+  PlayerSnapshot,
+  RoomInfo,
 } from "./room/snapshots.js";
 import {
   RepError,
@@ -27,20 +43,6 @@ import {
   type RepRoomSetPlayerTeamParams,
   type RepRoomTimeLimitParams,
 } from "./protocol/rep/index.js";
-import {
-  HeadlessEnvironment,
-  type HeadlessEnvironmentConfig,
-} from "./runtime/environment/HeadlessEnvironment.js";
-import { loadRosikBallHost } from "./runtime/host/loadHost.js";
-import type {
-  RosikBallHost,
-  RosikRoom,
-  RosikRoomConfiguration,
-} from "./runtime/host/host.types.js";
-import {
-  loadChromiumHost,
-  type ChromiumHostOptions,
-} from "./runtime/chromium/ChromiumHost.js";
 import { SingleRoomManager, type RoomManager } from "./room/RoomManager.js";
 import {
   RepWebSocketServer,
@@ -49,40 +51,66 @@ import {
 } from "./transport/websocket/index.js";
 
 export type EngineState =
-  "STOPPED" | "STARTING" | "READY" | "RUNNING" | "STOPPING";
+  "STOPPED" | "STARTING" | "READY" | "RUNNING" | "STOPPING" | "FAILED";
 
 export type EngineRepServerOptions = Omit<
   RepWebSocketServerOptions,
   "requestHandler" | "events"
 >;
 
-export type EngineRuntime = "node" | "chromium";
+export type EngineRuntime = RuntimeType;
+
+function failureDetectionFor(
+  runtime: RuntimeType,
+): FailureDetectionCapability {
+  return runtime === "chromium" ? "guaranteed" : "unsupported";
+}
+
+export interface EngineDependencies {
+  /** Overrides the composition root runtime factory (used by tests). */
+  createRuntime?: (options: RuntimeFactoryOptions) => HostRuntimePort;
+}
 
 export interface EngineConfig {
-  /** Runtime selected for the official host. Defaults to "node". */
+  /** Runtime selected for the official host. Defaults to "chromium". */
   runtime?: EngineRuntime;
   origin?: string;
   cacheDirectory?: string;
   search?: string;
-  environment?: HeadlessEnvironmentConfig;
-  chromium?: ChromiumHostOptions;
+  environment?: RuntimeFactoryOptions["environment"];
+  chromium?: RuntimeFactoryOptions["chromium"];
   readyTimeoutMs?: number;
   readyPollMs?: number;
 }
 
 /**
- * Owns the headless environment, the official host and a single room.
+ * Owns a single room over a runtime-agnostic host runtime.
  */
 export class RosikBallEngine {
   private readonly config: EngineConfig;
+  private readonly createRuntime: (options: RuntimeFactoryOptions) => HostRuntimePort;
+  private readonly selectedRuntime: EngineRuntime;
   private state: EngineState = "STOPPED";
-  private environment: HeadlessEnvironment | null = null;
-  private host: RosikBallHost | null = null;
+  private runtime: HostRuntimePort | null = null;
   private rooms: RoomManager | null = null;
   private repServer: RepWebSocketServer | null = null;
+  private runtimeHealth: RuntimeHealth;
+  private unsubscribeFailure: (() => void) | null = null;
+  private closePromise: Promise<void> | null = null;
 
-  public constructor(config: EngineConfig = {}) {
+  public constructor(
+    config: EngineConfig = {},
+    dependencies: EngineDependencies = {},
+  ) {
     this.config = config;
+    this.createRuntime = dependencies.createRuntime ?? createHostRuntime;
+    this.selectedRuntime = config.runtime ?? DEFAULT_RUNTIME;
+    this.runtimeHealth = {
+      runtime: this.selectedRuntime,
+      status: "STOPPED",
+      healthy: false,
+      failureDetection: failureDetectionFor(this.selectedRuntime),
+    };
   }
 
   public getState(): EngineState {
@@ -94,7 +122,7 @@ export class RosikBallEngine {
     let connected = false;
     if (room) {
       try {
-        connected = Boolean(room.getRoomLink());
+        connected = Boolean(room.getInfo().roomLink);
       } catch {
         connected = false;
       }
@@ -103,17 +131,26 @@ export class RosikBallEngine {
       state: this.state,
       roomCreated: room !== null,
       connected,
+      runtime: this.selectedRuntime,
+      runtimeHealth: { ...this.runtimeHealth },
     };
+  }
+
+  public async getRuntimeHealth(): Promise<RuntimeHealth> {
+    if (this.runtime) {
+      this.runtimeHealth = await this.runtime.getHealth();
+    }
+    return { ...this.runtimeHealth };
   }
 
   public getRoomInfo(): RoomInfo | null {
     const room = this.rooms?.getRoom() ?? null;
-    return room ? readRoomInfo(room) : null;
+    return room ? room.getInfo() : null;
   }
 
   public getPlayers(): PlayerSnapshot[] | null {
     const room = this.rooms?.getRoom() ?? null;
-    return room ? readPlayers(room) : null;
+    return room ? room.getPlayers() : null;
   }
 
   public async initialize(): Promise<void> {
@@ -122,181 +159,201 @@ export class RosikBallEngine {
         `Cannot initialize the engine from state ${this.state}.`,
       );
     }
+    this.closePromise = null;
     this.state = "STARTING";
+    const started = Date.now();
+    engineLog("info", "engine.initialize.started", {
+      runtime: this.selectedRuntime,
+    });
     try {
-      const runtime = this.config.runtime ?? "node";
-      if (runtime !== "node" && runtime !== "chromium") {
-        throw new RuntimeInitializationError(
-          `Unsupported host runtime "${String(runtime)}".`,
-        );
-      }
-
-      let host: RosikBallHost;
-      if (runtime === "chromium") {
-        host = await loadChromiumHost(this.config.chromium ?? {});
-      } else {
-        const environment = new HeadlessEnvironment({
-          ...(this.config.environment ?? {}),
-          ...(this.config.search !== undefined
-            ? { search: this.config.search }
-            : {}),
-          ...(this.config.origin !== undefined
-            ? { origin: this.config.origin }
-            : {}),
-        });
-        environment.createWindow();
-        host = await loadRosikBallHost(environment, {
-          ...(this.config.origin ? { origin: this.config.origin } : {}),
-          ...(this.config.cacheDirectory
-            ? { cacheDirectory: this.config.cacheDirectory }
-            : {}),
-          ...(this.config.search !== undefined
-            ? { search: this.config.search }
-            : {}),
-          ...(this.config.readyTimeoutMs !== undefined
-            ? { readyTimeoutMs: this.config.readyTimeoutMs }
-            : {}),
-          ...(this.config.readyPollMs !== undefined
-            ? { readyPollMs: this.config.readyPollMs }
-            : {}),
-        });
-        this.environment = environment;
-      }
-      this.host = host;
-      this.rooms = new SingleRoomManager(host);
+      const runtime = this.createRuntime({
+        ...(this.config.runtime !== undefined
+          ? { runtime: this.config.runtime }
+          : { runtime: this.selectedRuntime }),
+        ...(this.config.origin !== undefined
+          ? { origin: this.config.origin }
+          : {}),
+        ...(this.config.cacheDirectory !== undefined
+          ? { cacheDirectory: this.config.cacheDirectory }
+          : {}),
+        ...(this.config.search !== undefined
+          ? { search: this.config.search }
+          : {}),
+        ...(this.config.environment !== undefined
+          ? { environment: this.config.environment }
+          : {}),
+        ...(this.config.chromium !== undefined
+          ? { chromium: this.config.chromium }
+          : {}),
+        ...(this.config.readyTimeoutMs !== undefined
+          ? { readyTimeoutMs: this.config.readyTimeoutMs }
+          : {}),
+        ...(this.config.readyPollMs !== undefined
+          ? { readyPollMs: this.config.readyPollMs }
+          : {}),
+      });
+      this.runtime = runtime;
+      this.unsubscribeFailure = runtime.onFailure((error) =>
+        this.handleRuntimeFailure(error),
+      );
+      await runtime.start();
+      this.runtimeHealth = await runtime.getHealth();
+      this.rooms = new SingleRoomManager(runtime);
       this.state = "READY";
+      engineLog("info", "engine.initialize.completed", {
+        runtime: this.selectedRuntime,
+        durationMs: Date.now() - started,
+        health: this.runtimeHealth.status,
+      });
     } catch (error) {
       await this.safeRollback();
-      throw error instanceof RuntimeInitializationError
-        ? error
-        : new RuntimeInitializationError(
-            "Failed to initialize the RosikBall engine.",
-            { cause: error },
-          );
+      if (error instanceof RuntimeInitializationError) throw error;
+      throw new RuntimeInitializationError(
+        "Failed to initialize the RosikBall engine.",
+        { cause: error },
+      );
     }
   }
 
-  public async createRoom(
-    configuration: RosikRoomConfiguration,
-  ): Promise<RosikRoom> {
-    if (this.state !== "READY" || !this.rooms) {
+  public async createRoom(configuration: RoomConfig): Promise<HostRoomPort> {
+    const manager = this.rooms;
+    if (this.state !== "READY" || !manager) {
       throw new RuntimeInitializationError(
         `Cannot create a room from state ${this.state}.`,
       );
     }
-    await this.rooms.create(configuration);
-    const room = this.rooms.getRoom();
-    if (!room)
+    const started = Date.now();
+    const room = await manager.create(configuration);
+
+    // A fatal failure or a concurrent shutdown can land while the room is
+    // being created. Never publish state that would resurrect a failed Engine.
+    if (this.state !== "READY" || this.rooms !== manager) {
+      await closeQuietly(room);
       throw new RuntimeInitializationError(
-        "Room manager did not retain the created room.",
+        `Cannot create a room from state ${this.state}.`,
       );
+    }
+
     this.state = "RUNNING";
+    engineLog("info", "engine.room.created", {
+      runtime: this.selectedRuntime,
+      durationMs: Date.now() - started,
+    });
     return room;
   }
 
   public async closeRoom(): Promise<void> {
     if (!this.rooms) return;
+    const started = Date.now();
     await this.rooms.close();
     if (this.state === "RUNNING") this.state = "READY";
+    engineLog("info", "engine.room.closed", {
+      runtime: this.selectedRuntime,
+      durationMs: Date.now() - started,
+    });
   }
 
-  public getRoom(): RosikRoom | null {
+  public getRoom(): HostRoomPort | null {
     return this.rooms?.getRoom() ?? null;
   }
 
   public async sendAnnouncement(
     params: RepRoomAnnouncementParams,
   ): Promise<RepRoomActionResult> {
-    const room = this.requireRoomForControl();
-    if (params.targetId != null) this.requirePlayer(room, params.targetId);
-    const method = this.requireRoomMethod(room, "sendAnnouncement");
-    return this.toActionResult(
-      method(params.message, params.targetId ?? null, params.options ?? {}),
+    return this.execute(
+      {
+        type: "sendAnnouncement",
+        message: params.message,
+        targetId: params.targetId ?? null,
+        options: params.options ?? {},
+      },
+      params.targetId,
     );
   }
 
   public async sendChat(
     params: RepRoomChatParams,
   ): Promise<RepRoomActionResult> {
-    const room = this.requireRoomForControl();
-    if (params.targetId != null) this.requirePlayer(room, params.targetId);
-    const method = this.requireRoomMethod(room, "sendChat");
-    return this.toActionResult(method(params.message, params.targetId ?? null));
+    return this.execute(
+      {
+        type: "sendChat",
+        message: params.message,
+        targetId: params.targetId ?? null,
+      },
+      params.targetId,
+    );
   }
 
   public async setPlayerTeam(
     params: RepRoomSetPlayerTeamParams,
   ): Promise<RepRoomActionResult> {
-    const room = this.requireRoomForControl();
-    this.requirePlayer(room, params.playerId);
-    const method = this.requireRoomMethod(room, "setPlayerTeam");
-    return this.toActionResult(method(params.playerId, params.team));
+    return this.execute(
+      { type: "setPlayerTeam", playerId: params.playerId, team: params.team },
+      params.playerId,
+    );
   }
 
   public async setPlayerAdmin(
     params: RepRoomSetPlayerAdminParams,
   ): Promise<RepRoomActionResult> {
-    const room = this.requireRoomForControl();
-    this.requirePlayer(room, params.playerId);
-    const method = this.requireRoomMethod(room, "setPlayerAdmin");
-    return this.toActionResult(method(params.playerId, params.admin));
+    return this.execute(
+      {
+        type: "setPlayerAdmin",
+        playerId: params.playerId,
+        admin: params.admin,
+      },
+      params.playerId,
+    );
   }
 
   public async kickPlayer(
     params: RepRoomKickPlayerParams,
   ): Promise<RepRoomActionResult> {
-    const room = this.requireRoomForControl();
-    this.requirePlayer(room, params.playerId);
-    const method = this.requireRoomMethod(room, "kickPlayer");
-    return this.toActionResult(
-      method(params.playerId, params.reason ?? "", params.ban ?? false),
+    return this.execute(
+      {
+        type: "kickPlayer",
+        playerId: params.playerId,
+        reason: params.reason ?? "",
+        ban: params.ban ?? false,
+      },
+      params.playerId,
     );
   }
 
   public async clearBan(
     params: RepRoomPlayerParams,
   ): Promise<RepRoomActionResult> {
-    const room = this.requireRoomForControl();
-    const method = this.requireRoomMethod(room, "clearBan");
-    return this.toActionResult(method(params.playerId));
+    return this.execute({ type: "clearBan", playerId: params.playerId });
   }
 
   public async startGame(): Promise<RepRoomActionResult> {
-    const room = this.requireRoomForControl();
-    const method = this.requireRoomMethod(room, "startGame");
-    return this.toActionResult(method());
+    return this.execute({ type: "startGame" });
   }
 
   public async stopGame(): Promise<RepRoomActionResult> {
-    const room = this.requireRoomForControl();
-    const method = this.requireRoomMethod(room, "stopGame");
-    return this.toActionResult(method());
+    return this.execute({ type: "stopGame" });
   }
 
   public async pauseGame(
     params: RepRoomPauseParams,
   ): Promise<RepRoomActionResult> {
-    const room = this.requireRoomForControl();
-    const method = this.requireRoomMethod(room, "pauseGame");
-    return this.toActionResult(
-      method(params.paused ?? true, params.by ?? null),
-    );
+    return this.execute({
+      type: "pauseGame",
+      paused: params.paused ?? true,
+      by: params.by ?? null,
+    });
   }
 
   public async setTimeLimit(
     params: RepRoomTimeLimitParams,
   ): Promise<RepRoomActionResult> {
-    const room = this.requireRoomForControl();
-    const method = this.requireRoomMethod(room, "setTimeLimit");
-    return this.toActionResult(method(params.minutes));
+    return this.execute({ type: "setTimeLimit", minutes: params.minutes });
   }
 
   public async setScoreLimit(
     params: RepRoomScoreLimitParams,
   ): Promise<RepRoomActionResult> {
-    const room = this.requireRoomForControl();
-    const method = this.requireRoomMethod(room, "setScoreLimit");
-    return this.toActionResult(method(params.goals));
+    return this.execute({ type: "setScoreLimit", goals: params.goals });
   }
 
   public async startRepServer(
@@ -370,9 +427,19 @@ export class RosikBallEngine {
     await server?.stop();
   }
 
-  public async close(): Promise<void> {
-    if (this.state === "STOPPED" || this.state === "STOPPING") return;
+  public close(): Promise<void> {
+    if (this.closePromise) return this.closePromise;
+    if (this.state === "STOPPED") return Promise.resolve();
+    this.closePromise = this.performClose();
+    return this.closePromise;
+  }
+
+  private async performClose(): Promise<void> {
     this.state = "STOPPING";
+    const started = Date.now();
+    engineLog("info", "engine.shutdown.started", {
+      runtime: this.selectedRuntime,
+    });
 
     let failure: unknown;
     const attempt = async (operation: () => Promise<void>): Promise<void> => {
@@ -385,19 +452,27 @@ export class RosikBallEngine {
 
     await attempt(() => this.stopRepServer());
     await attempt(async () => {
-      await this.rooms?.close();
+      await this.rooms?.shutdown();
     });
+    this.unsubscribeFailure?.();
+    this.unsubscribeFailure = null;
     await attempt(async () => {
-      await this.host?.destroy();
-    });
-    await attempt(async () => {
-      await this.environment?.destroy();
+      await this.runtime?.stop();
     });
 
     this.rooms = null;
-    this.host = null;
-    this.environment = null;
+    this.runtime = null;
+    this.runtimeHealth = {
+      runtime: this.selectedRuntime,
+      status: "STOPPED",
+      healthy: false,
+      failureDetection: failureDetectionFor(this.selectedRuntime),
+    };
     this.state = "STOPPED";
+    engineLog("info", "engine.shutdown.completed", {
+      runtime: this.selectedRuntime,
+      durationMs: Date.now() - started,
+    });
 
     if (failure) {
       throw new RuntimeShutdownError(
@@ -407,16 +482,45 @@ export class RosikBallEngine {
     }
   }
 
-  private requireRoomForControl(): RosikRoom {
+  private async execute(
+    action: HostRoomAction,
+    playerId?: string | null,
+  ): Promise<RepRoomActionResult> {
+    if (this.state === "FAILED") {
+      throw new RepError(
+        "ENGINE_NOT_READY",
+        "The engine runtime has failed and cannot accept room operations.",
+      );
+    }
+    const room = this.requireRoomForControl();
+    if (playerId != null) this.requirePlayer(room, playerId);
+    try {
+      const result = await room.executeAction(action);
+      return { queued: result.queued };
+    } catch (error) {
+      if (error instanceof UnsupportedHostOperationError) {
+        throw new RepError("UNSUPPORTED_OPERATION", error.message);
+      }
+      if (error instanceof RoomClosedError) {
+        throw new RepError("ROOM_NOT_FOUND", "The room is no longer active.");
+      }
+      if (error instanceof HostOperationError) {
+        throw new RepError("ROOM_ACTION_REJECTED", error.message);
+      }
+      throw error;
+    }
+  }
+
+  private requireRoomForControl(): HostRoomPort {
     const room = this.getRoom();
     if (!room) throw new RepError("ROOM_NOT_FOUND", "There is no active room.");
     return room;
   }
 
-  private requirePlayer(room: RosikRoom, playerId: string): void {
-    const player = readPlayers(room).find(
-      (candidate) => candidate.id === playerId,
-    );
+  private requirePlayer(room: HostRoomPort, playerId: string): void {
+    const player = room
+      .getPlayers()
+      .find((candidate) => candidate.id === playerId);
     if (!player) {
       throw new RepError(
         "PLAYER_NOT_FOUND",
@@ -428,40 +532,49 @@ export class RosikBallEngine {
     }
   }
 
-  private requireRoomMethod<K extends keyof RosikRoom>(
-    room: RosikRoom,
-    name: K,
-  ): NonNullable<RosikRoom[K]> {
-    const method = room[name];
-    if (typeof method !== "function") {
-      throw new RepError(
-        "UNSUPPORTED_OPERATION",
-        `This RosikBall host does not support the "${String(name)}" room operation.`,
-      );
-    }
-    return (method as (...args: unknown[]) => unknown).bind(
-      room,
-    ) as NonNullable<RosikRoom[K]>;
-  }
-
-  private async toActionResult(result: unknown): Promise<RepRoomActionResult> {
-    return { queued: (await result) !== false };
+  private handleRuntimeFailure(error: Error): void {
+    engineLog("error", "engine.runtime.failed", {
+      runtime: this.selectedRuntime,
+      message: error.message,
+    });
+    this.runtimeHealth = {
+      runtime: this.selectedRuntime,
+      status: "FAILED",
+      healthy: false,
+      failureDetection:
+        this.runtime?.failureDetection ?? failureDetectionFor(this.selectedRuntime),
+      message: error.message,
+    };
+    this.rooms?.invalidate();
+    this.state = "FAILED";
   }
 
   private async safeRollback(): Promise<void> {
+    this.unsubscribeFailure?.();
+    this.unsubscribeFailure = null;
     try {
-      await this.host?.destroy();
+      await this.runtime?.stop();
     } catch {
       // Rollback is best-effort; the original initialization error is preserved.
     }
-    try {
-      await this.environment?.destroy();
-    } catch {
-      // Rollback is best-effort; the original initialization error is preserved.
-    }
-    this.environment = null;
-    this.host = null;
+    this.runtime = null;
     this.rooms = null;
+    this.runtimeHealth = {
+      runtime: this.selectedRuntime,
+      status: "STOPPED",
+      healthy: false,
+      failureDetection: failureDetectionFor(this.selectedRuntime),
+    };
     this.state = "STOPPED";
+  }
+}
+
+async function closeQuietly(room: HostRoomPort): Promise<void> {
+  try {
+    await room.close();
+  } catch (error) {
+    engineLog("warn", "engine.room.cleanup.failed", {
+      message: error instanceof Error ? error.message : String(error),
+    });
   }
 }

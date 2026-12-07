@@ -1,4 +1,4 @@
-import type { EngineBootstrapInfo } from "@rosikball/engine/process";
+import type { EngineBootstrapInfo } from "./EngineBootstrapInfo.js";
 
 export interface EngineExitInfo {
   code: number | null;

@@ -4,6 +4,9 @@ export type EngineErrorCode =
   | "CHROMIUM_RUNTIME"
   | "UNSUPPORTED_BROWSER_API"
   | "ROOM_CREATION"
+  | "ROOM_CLOSED"
+  | "HOST_OPERATION"
+  | "UNSUPPORTED_HOST_OPERATION"
   | "NETWORK_INITIALIZATION"
   | "RUNTIME_SHUTDOWN"
   | "REP_SERVER";
@@ -48,6 +51,34 @@ export class UnsupportedBrowserAPIError extends EngineError {
 export class RoomCreationError extends EngineError {
   public constructor(message: string, options?: { cause?: unknown }) {
     super("ROOM_CREATION", message, options);
+  }
+}
+
+export class RoomClosedError extends EngineError {
+  public constructor(operation: string) {
+    super(
+      "ROOM_CLOSED",
+      `Cannot execute "${operation}" because the room is already closed.`,
+    );
+  }
+}
+
+export class HostOperationError extends EngineError {
+  public constructor(operation: string, cause?: unknown) {
+    super(
+      "HOST_OPERATION",
+      `The RosikBall host rejected the "${operation}" room operation.`,
+      cause !== undefined ? { cause } : undefined,
+    );
+  }
+}
+
+export class UnsupportedHostOperationError extends EngineError {
+  public constructor(operation: string) {
+    super(
+      "UNSUPPORTED_HOST_OPERATION",
+      `This RosikBall host does not support the "${operation}" room operation.`,
+    );
   }
 }
 

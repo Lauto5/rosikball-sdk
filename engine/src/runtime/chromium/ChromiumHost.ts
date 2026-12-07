@@ -9,7 +9,12 @@ import {
   type Page,
 } from "playwright-core";
 
-import { ChromiumRuntimeError, RoomCreationError } from "../../errors.js";
+import {
+  ChromiumRuntimeError,
+  HostOperationError,
+  RoomCreationError,
+  UnsupportedHostOperationError,
+} from "../../errors.js";
 import type {
   RosikAnnouncementOptions,
   RosikBallHost,
@@ -392,6 +397,7 @@ export class ChromiumHost implements RosikBallHost {
   private room: ChromiumRoom | null = null;
   private state: ChromiumRoomState = { ...EMPTY_STATE };
   private failure: string | null = null;
+  private readonly failureListeners = new Set<(error: Error) => void>();
   private closing = false;
   private destroyPromise: Promise<void> | null = null;
   private lastSnapshotLogAt = 0;
@@ -438,7 +444,7 @@ export class ChromiumHost implements RosikBallHost {
     chromiumLog("info", "chromium.launch.started", {
       executablePath,
       headless: true,
-      url: resolved.url,
+      url: sanitizeUrl(resolved.url),
     });
     const started = Date.now();
     let browserServer: BrowserServer | null = null;
@@ -638,7 +644,7 @@ export class ChromiumHost implements RosikBallHost {
       chromiumLog("info", "chromium.room.created", {
         durationMs: Date.now() - started,
         code: this.state.code,
-        link: this.state.link,
+        link: this.state.link ? sanitizeUrl(this.state.link) : null,
         players: this.state.players.length,
       });
       return this.room;
@@ -656,34 +662,60 @@ export class ChromiumHost implements RosikBallHost {
     return this.state;
   }
 
+  public getFailureReason(): string | null {
+    return this.failure;
+  }
+
+  public onFailure(listener: (error: Error) => void): () => void {
+    this.failureListeners.add(listener);
+    return () => {
+      this.failureListeners.delete(listener);
+    };
+  }
+
   public async invoke(method: string, args: unknown[]): Promise<boolean> {
     this.assertUsable();
+    let result:
+      | { supported: false; queued: false }
+      | { supported: true; queued: boolean; ok: true }
+      | { supported: true; queued: false; ok: false; message: string };
     try {
-      const result = await this.page.evaluate(
+      result = await this.page.evaluate(
         async ({ methodName, methodArgs }) => {
           const global = window as unknown as Record<string, any>;
           const room = global.__rosikChromiumRoom;
           if (!room || typeof room[methodName] !== "function") {
-            return { supported: false, queued: false };
+            return { supported: false as const, queued: false as const };
           }
-          const value = await room[methodName](...methodArgs);
           try {
-            global.__rosikChromiumSendState?.();
-          } catch {
-            // State refresh is best-effort; the action result is authoritative.
+            const value = await room[methodName](...methodArgs);
+            try {
+              global.__rosikChromiumSendState?.();
+            } catch {
+              // State refresh is best-effort; the action result is authoritative.
+            }
+            return {
+              supported: true as const,
+              queued: value !== false,
+              ok: true as const,
+            };
+          } catch (error) {
+            return {
+              supported: true as const,
+              queued: false as const,
+              ok: false as const,
+              message:
+                error instanceof Error
+                  ? error.message.slice(0, 800)
+                  : String(error).slice(0, 800),
+            };
           }
-          return { supported: true, queued: value !== false };
         },
         { methodName: method, methodArgs: args },
       );
-      if (!result.supported) {
-        chromiumLog("warn", "chromium.room.operation.unsupported", {
-          operation: method,
-        });
-        return false;
-      }
-      return result.queued;
     } catch (error) {
+      // A rejection here means the page/bridge itself failed, not the host
+      // operation: the inner try/catch already converted operation errors.
       this.fail("room operation failed", error);
       throw new ChromiumRuntimeError(
         `Chromium could not execute the "${method}" room operation.`,
@@ -692,6 +724,20 @@ export class ChromiumHost implements RosikBallHost {
         },
       );
     }
+    if (!result.supported) {
+      chromiumLog("warn", "chromium.room.operation.unsupported", {
+        operation: method,
+      });
+      throw new UnsupportedHostOperationError(method);
+    }
+    if (!result.ok) {
+      chromiumLog("warn", "chromium.room.operation.failed", {
+        operation: method,
+        message: result.message,
+      });
+      throw new HostOperationError(method, new Error(result.message));
+    }
+    return result.queued;
   }
 
   public async closeRoom(): Promise<void> {
@@ -710,7 +756,12 @@ export class ChromiumHost implements RosikBallHost {
           }
           const room = global.__rosikChromiumRoom;
           global.__rosikChromiumRoom = null;
+          const game = global.rosikball;
+          if (game && typeof game.leaveRoom === "function") {
+            game.leaveRoom(true);
+          }
           if (room && typeof room._close === "function") room._close();
+          if (game && game.scriptRoom === room) game.scriptRoom = null;
         }),
         this.options.shutdownTimeoutMs,
         "Chromium room close",
@@ -860,7 +911,7 @@ export class ChromiumHost implements RosikBallHost {
 
   private async preparePage(executablePath: string): Promise<void> {
     chromiumLog("info", "chromium.host.initialization.started", {
-      url: this.options.url,
+      url: sanitizeUrl(this.options.url),
     });
     await this.page.exposeFunction(BRIDGE_NAME, (payload: unknown) => {
       this.handleBridge(payload);
@@ -902,7 +953,7 @@ export class ChromiumHost implements RosikBallHost {
     });
 
     chromiumLog("info", "chromium.navigation.started", {
-      url: this.options.url,
+      url: sanitizeUrl(this.options.url),
       executablePath,
     });
     const started = Date.now();
@@ -1029,6 +1080,19 @@ export class ChromiumHost implements RosikBallHost {
         ? { error: error instanceof Error ? error.message : String(error) }
         : {}),
     });
+    const failure =
+      error instanceof Error
+        ? error
+        : new ChromiumRuntimeError(
+            `The Chromium runtime is unavailable: ${reason}.`,
+          );
+    for (const listener of [...this.failureListeners]) {
+      try {
+        listener(failure);
+      } catch {
+        // Failure subscribers must not mask the original runtime failure.
+      }
+    }
   }
 }
 

@@ -1,6 +1,6 @@
-import type { EngineBootstrapInfo } from "@rosikball/engine/process";
 import { RepClient, type RepClientOptions } from "@rosikball/engine/client";
 
+import type { EngineBootstrapInfo } from "../application/ports/EngineBootstrapInfo.js";
 import type { RepConnectionPort } from "../application/ports/RepConnectionPort.js";
 import { EngineConnectionError, EngineRequestError } from "../domain/errors/SdkError.js";
 

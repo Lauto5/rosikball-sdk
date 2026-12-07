@@ -1,5 +1,9 @@
 import type { EngineState } from "../Engine.js";
 import type {
+  RuntimeHealth,
+  RuntimeType,
+} from "./ports/contracts.js";
+import type {
   RepRoomAnnouncementParams,
   RepRoomActionResult,
   RepRoomChatParams,
@@ -18,6 +22,8 @@ export interface EngineStatus {
   state: EngineState;
   roomCreated: boolean;
   connected: boolean;
+  runtime: RuntimeType;
+  runtimeHealth: RuntimeHealth;
 }
 
 export interface CloseRoomResult {

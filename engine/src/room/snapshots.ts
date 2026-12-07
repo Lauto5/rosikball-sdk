@@ -1,21 +1,11 @@
+import type {
+  PlayerSnapshot,
+  RoomInfoSnapshot,
+} from "../application/ports/contracts.js";
 import type { RosikPlayer, RosikRoom } from "../runtime/host/host.types.js";
 
-export interface PlayerSnapshot {
-  id: string;
-  name: string;
-  team: string;
-  admin: boolean;
-  owner: boolean;
-  bot: boolean;
-  verified: boolean;
-}
-
-export interface RoomInfo {
-  roomCode: string;
-  roomLink: string | null;
-  gameRunning: boolean;
-  playerCount: number;
-}
+export type { PlayerSnapshot } from "../application/ports/contracts.js";
+export type RoomInfo = RoomInfoSnapshot;
 
 function readBoolean(player: RosikPlayer, key: string): boolean {
   return player[key] === true;

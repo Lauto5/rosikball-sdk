@@ -4,9 +4,9 @@ import {
   ENGINE_SHUTDOWN_MESSAGE,
   parseEngineBootstrapMessage,
   parseEngineErrorMessage,
-  type EngineBootstrapInfo,
 } from "@rosikball/engine/process";
 
+import type { EngineBootstrapInfo } from "../../application/ports/EngineBootstrapInfo.js";
 import type { EngineExitInfo, EngineProcessPort } from "../../application/ports/EngineProcessPort.js";
 import type { SdkLogLevel } from "../../domain/entities/SdkTypes.js";
 import { EngineProcessError, EngineStartupError, RosikBallError } from "../../domain/errors/SdkError.js";

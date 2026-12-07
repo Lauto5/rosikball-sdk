@@ -49,6 +49,13 @@ function createOperations(roomRef: { room: RoomInfo | null; players: PlayerSnaps
         state: roomRef.room ? "RUNNING" : "READY",
         roomCreated: roomRef.room !== null,
         connected: roomRef.room !== null,
+        runtime: "chromium" as const,
+        runtimeHealth: {
+          runtime: "chromium" as const,
+          status: "READY" as const,
+          healthy: true,
+          failureDetection: "guaranteed" as const,
+        },
       }),
       getRoomInfo: () => roomRef.room,
       getPlayers: () => roomRef.players,
