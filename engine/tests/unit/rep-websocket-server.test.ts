@@ -152,6 +152,77 @@ function createOperations(
       stopRecording: async () => ({ bytes: new Uint8Array([1, 2, 3, 4]) }),
       saveReplay: async () => ({ queued: true }),
       setMapScripts: async () => ({ queued: true }),
+      getDiscCount: async () => 0,
+      getDiscProperties: async () => null,
+      getBalls: async () => [],
+      getBallProperties: async () => null,
+      getPlayerDiscProperties: async () => null,
+      getGoals: async () => [],
+      getZones: async () => [],
+      getObjects: async () => ({}),
+      getPlayerLook: async () => null,
+      getTeamLook: async () => null,
+      getThreeMen: async () => null,
+      getKickoffTouch: async () => 0,
+      getNoWaller: async () => null,
+      getEnergyRules: async () => null,
+      getTimers: async () => [],
+      getHud: async () => [],
+      getAreas: async () => [],
+      getPoints: async () => [],
+      isInArea: async () => false,
+      getBarriers: async () => [],
+      getMarkers: async () => [],
+      getPlayerEffects: async () => [],
+      getLights: async () => [],
+      getGlobalLight: async () => null,
+      getBotHints: async () => null,
+      setDiscProperties: async () => ({ queued: true }),
+      setPlayerDiscProperties: async () => ({ queued: true }),
+      setBall: async () => ({ queued: true }),
+      setBallProperties: async () => ({ queued: true }),
+      removeBall: async () => ({ queued: true }),
+      clearBalls: async () => ({ queued: true }),
+      setTimer: async () => ({ queued: true }),
+      clearTimer: async () => ({ queued: true }),
+      clearTimers: async () => ({ queued: true }),
+      setHud: async () => ({ queued: true }),
+      clearHud: async () => ({ queued: true }),
+      setBarrier: async () => ({ queued: true }),
+      clearBarriers: async () => ({ queued: true }),
+      setMarker: async () => ({ queued: true }),
+      clearMarkers: async () => ({ queued: true }),
+      setPlayerEffect: async () => ({ queued: true }),
+      setLight: async () => ({ queued: true }),
+      setGlobalLight: async () => ({ queued: true }),
+      resetLights: async () => ({ queued: true }),
+      addBot: async () => ({ queued: true }),
+      removeBot: async () => ({ queued: true }),
+      setBotTarget: async () => ({ queued: true }),
+      setBotAim: async () => ({ queued: true }),
+      setBotHints: async () => ({ queued: true }),
+      setTeamColors: async () => ({ queued: true }),
+      setObject: async () => ({ queued: true }),
+      removeObject: async () => ({ queued: true }),
+      clearObjects: async () => ({ queued: true }),
+      setScoreboard: async () => ({ queued: true }),
+      setMobileScoreboard: async () => ({ queued: true }),
+      setScoreboardPopup: async () => ({ queued: true }),
+      setRoomNotice: async () => ({ queued: true }),
+      setGoalMessages: async () => ({ queued: true }),
+      setPlayerSpawn: async () => ({ queued: true }),
+      setPlayerAvatar: async () => ({ queued: true }),
+      setPlayerColor: async () => ({ queued: true }),
+      setPlayerLook: async () => ({ queued: true }),
+      setTeamLook: async () => ({ queued: true }),
+      setThreeMen: async () => ({ queued: true }),
+      setKickoffTouch: async () => ({ queued: true }),
+      setNoWaller: async () => ({ queued: true }),
+      setEnergyRules: async () => ({ queued: true }),
+      setGoalColor: async () => ({ queued: true }),
+      setGoalTeam: async () => ({ queued: true }),
+      setPlayerCard: async () => ({ queued: true }),
+      scoreGoal: async () => ({ queued: true }),
       ...overrides,
     },
   };
@@ -230,7 +301,7 @@ describe("REP WebSocket server", () => {
   });
 
   it("broadcasts real room events with per-connection sequence numbers", async () => {
-    const { info, eventSource } = await startServer("test-token");
+    const { server, info, eventSource } = await startServer("test-token");
     const client = new RepClient({ url: info.url, token: info.token });
     clients.push(client);
     await client.connect();
@@ -250,6 +321,17 @@ describe("REP WebSocket server", () => {
     expect(received[0]).toMatchObject({ event: "room.playerJoin", sequence: 0 });
     expect(received[1]).toMatchObject({ event: "room.playerLeave", sequence: 1 });
     expect(client.lastEventSequence).toBe(1);
+    expect(server.getDiagnostics()).toMatchObject({
+      connections: 1,
+      eventsSent: 2,
+      eventsDropped: 0,
+      criticalEventsPending: 0,
+    });
+    expect(server.getDiagnostics().perConnection[0]).toMatchObject({
+      connectionId: 1,
+      sequence: 2,
+      eventsSent: 2,
+    });
   });
 
   it("uses a cryptographically random token", () => {
@@ -269,7 +351,7 @@ describe("REP WebSocket server", () => {
   });
 
   it("transfers replay bytes in both directions without JSON encoding", async () => {
-    const saveReplay = vi.fn(async () => ({ queued: true }));
+    const saveReplay = vi.fn(async (_params: unknown) => ({ queued: true }));
     const { info } = await startServer("test-token", {
       stopRecording: async () => ({ bytes: new Uint8Array([0, 255, 1, 128, 2]) }),
       saveReplay,

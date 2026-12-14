@@ -3,7 +3,12 @@ import { WebSocketServer, type WebSocket } from "ws";
 
 import type { RepRequestHandler } from "../../application/index.js";
 import type { RoomRuntimeEvent } from "../../room/events.js";
-import { WebSocketConnection } from "./WebSocketConnection.js";
+import {
+  DEFAULT_MAX_CRITICAL_EVENT_QUEUE_BYTES,
+  DEFAULT_MAX_CRITICAL_EVENT_QUEUE_EVENTS,
+  WebSocketConnection,
+  type RepConnectionBackpressureStats,
+} from "./WebSocketConnection.js";
 import { ConsoleRepLogger, type RepLogger } from "./logger.js";
 import { generateRepToken, hashRepToken } from "./token.js";
 
@@ -28,11 +33,28 @@ export interface RepWebSocketServerOptions {
   token?: string;
   maxPayloadBytes?: number;
   maxBinaryBytes?: number;
-  /** Drop events for clients whose socket queue exceeds this size. */
+  /** Buffer/drop events once a client's socket queue exceeds this size. */
   maxEventBufferBytes?: number;
+  /** Bound for serialized critical events awaiting socket capacity. */
+  maxCriticalEventQueueBytes?: number;
+  /** Bound for the number of critical events awaiting socket capacity. */
+  maxCriticalEventQueueEvents?: number;
   heartbeatIntervalMs?: number;
   authTimeoutMs?: number;
   logger?: RepLogger;
+}
+
+export interface RepServerDiagnostics {
+  connections: number;
+  eventsSent: number;
+  eventsDropped: number;
+  eventsDroppedNormal: number;
+  eventsDroppedHighFrequency: number;
+  criticalEventsPending: number;
+  criticalQueueMaxEvents: number;
+  criticalQueueMaxBytes: number;
+  backpressureDisconnects: number;
+  perConnection: Array<{ connectionId: number } & RepConnectionBackpressureStats>;
 }
 
 export interface RepServerInfo {
@@ -53,6 +75,8 @@ export class RepWebSocketServer {
   private readonly maxPayloadBytes: number;
   private readonly maxBinaryBytes: number;
   private readonly maxEventBufferBytes: number;
+  private readonly maxCriticalEventQueueBytes: number;
+  private readonly maxCriticalEventQueueEvents: number;
   private readonly heartbeatIntervalMs: number;
   private readonly authTimeoutMs: number;
 
@@ -71,12 +95,54 @@ export class RepWebSocketServer {
     this.maxBinaryBytes = options.maxBinaryBytes ?? DEFAULT_MAX_BINARY_BYTES;
     this.maxEventBufferBytes =
       options.maxEventBufferBytes ?? DEFAULT_MAX_EVENT_BUFFERED_BYTES;
+    this.maxCriticalEventQueueBytes =
+      options.maxCriticalEventQueueBytes ?? DEFAULT_MAX_CRITICAL_EVENT_QUEUE_BYTES;
+    this.maxCriticalEventQueueEvents =
+      options.maxCriticalEventQueueEvents ?? DEFAULT_MAX_CRITICAL_EVENT_QUEUE_EVENTS;
     this.heartbeatIntervalMs = options.heartbeatIntervalMs ?? DEFAULT_HEARTBEAT_INTERVAL_MS;
     this.authTimeoutMs = options.authTimeoutMs ?? DEFAULT_AUTH_TIMEOUT_MS;
   }
 
   public getInfo(): RepServerInfo | null {
     return this.info;
+  }
+
+  /** Internal, non-sensitive counters for transport diagnostics. */
+  public getDiagnostics(): RepServerDiagnostics {
+    const perConnection = [...this.connections.values()].map((connection) => ({
+      connectionId: connection.id,
+      ...connection.getBackpressureStats(),
+    }));
+    return {
+      connections: perConnection.length,
+      eventsSent: perConnection.reduce((total, stats) => total + stats.eventsSent, 0),
+      eventsDropped: perConnection.reduce((total, stats) => total + stats.eventsDroppedTotal, 0),
+      eventsDroppedNormal: perConnection.reduce(
+        (total, stats) => total + stats.eventsDroppedNormal,
+        0,
+      ),
+      eventsDroppedHighFrequency: perConnection.reduce(
+        (total, stats) => total + stats.eventsDroppedHighFrequency,
+        0,
+      ),
+      criticalEventsPending: perConnection.reduce(
+        (total, stats) => total + stats.criticalEventsPending,
+        0,
+      ),
+      criticalQueueMaxEvents: Math.max(
+        0,
+        ...perConnection.map((stats) => stats.criticalQueueMaxEvents),
+      ),
+      criticalQueueMaxBytes: Math.max(
+        0,
+        ...perConnection.map((stats) => stats.criticalQueueMaxBytes),
+      ),
+      backpressureDisconnects: perConnection.reduce(
+        (total, stats) => total + stats.backpressureDisconnects,
+        0,
+      ),
+      perConnection,
+    };
   }
 
   public async start(): Promise<RepServerInfo> {
@@ -201,6 +267,8 @@ export class RepWebSocketServer {
       maxMessageBytes: this.maxPayloadBytes,
       maxBinaryBytes: this.maxBinaryBytes,
       maxBufferedEventBytes: this.maxEventBufferBytes,
+      maxCriticalEventQueueBytes: this.maxCriticalEventQueueBytes,
+      maxCriticalEventQueueEvents: this.maxCriticalEventQueueEvents,
       authTimeoutMs: this.authTimeoutMs,
       onClosed: (closed) => {
         this.connections.delete(closed.id);

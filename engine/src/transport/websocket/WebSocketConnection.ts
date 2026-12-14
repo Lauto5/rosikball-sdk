@@ -22,10 +22,14 @@ import {
   type RepResponse,
 } from "../../protocol/rep/index.js";
 import type { RepRequestHandler } from "../../application/index.js";
+import { classifyRepEvent, type RepEventDeliveryClass } from "./eventPolicy.js";
 import type { RepLogger } from "./logger.js";
 import { verifyRepToken } from "./token.js";
 
 export const DEFAULT_MAX_EVENT_BUFFERED_BYTES = 1024 * 1024;
+export const DEFAULT_MAX_CRITICAL_EVENT_QUEUE_BYTES = 1024 * 1024;
+export const DEFAULT_MAX_CRITICAL_EVENT_QUEUE_EVENTS = 1024;
+export const REP_EVENT_OVERFLOW_CLOSE_CODE = 1013;
 
 export interface WebSocketConnectionOptions {
   id: number;
@@ -36,10 +40,36 @@ export interface WebSocketConnectionOptions {
   logger: RepLogger;
   maxMessageBytes: number;
   maxBinaryBytes: number;
-  /** Drop events once the socket has this many bytes queued for delivery. */
+  /** Buffer events once the socket has this many bytes queued for delivery. */
   maxBufferedEventBytes?: number;
+  /** Bound for serialized critical events waiting for socket capacity. */
+  maxCriticalEventQueueBytes?: number;
+  /** Bound for the number of critical events waiting for socket capacity. */
+  maxCriticalEventQueueEvents?: number;
   authTimeoutMs: number;
   onClosed: (connection: WebSocketConnection) => void;
+}
+
+export interface RepConnectionBackpressureStats {
+  eventsSent: number;
+  eventsDroppedNormal: number;
+  eventsDroppedHighFrequency: number;
+  eventsDroppedTotal: number;
+  criticalEventsQueued: number;
+  criticalEventsSent: number;
+  criticalEventsPending: number;
+  criticalQueueMaxEvents: number;
+  criticalQueueMaxBytes: number;
+  criticalQueueBytesPending: number;
+  backpressureDisconnects: number;
+  criticalOverflowDisconnects: number;
+  bufferedAmount: number;
+  sequence: number;
+}
+
+interface QueuedCriticalEvent {
+  serialized: string;
+  bytes: number;
 }
 
 /**
@@ -56,6 +86,8 @@ export class WebSocketConnection {
   private readonly maxMessageBytes: number;
   private readonly maxBinaryBytes: number;
   private readonly maxBufferedEventBytes: number;
+  private readonly maxCriticalEventQueueBytes: number;
+  private readonly maxCriticalEventQueueEvents: number;
   private readonly onClosed: (connection: WebSocketConnection) => void;
   private readonly authTimer: NodeJS.Timeout;
   private authenticated = false;
@@ -63,6 +95,18 @@ export class WebSocketConnection {
   private nextSequence = 0;
   private keepAlive = true;
   private droppedEventCount = 0;
+  private droppedNormalCount = 0;
+  private droppedHighFrequencyCount = 0;
+  private sentEventCount = 0;
+  private queuedCriticalCount = 0;
+  private sentCriticalCount = 0;
+  private queueMaxEvents = 0;
+  private queueMaxBytes = 0;
+  private backpressureDisconnectCount = 0;
+  private criticalOverflowDisconnectCount = 0;
+  private readonly criticalQueue: QueuedCriticalEvent[] = [];
+  private criticalQueueBytes = 0;
+  private flushingCriticalQueue = false;
 
   public constructor(options: WebSocketConnectionOptions) {
     this.id = options.id;
@@ -74,6 +118,10 @@ export class WebSocketConnection {
     this.maxBinaryBytes = options.maxBinaryBytes;
     this.maxBufferedEventBytes =
       options.maxBufferedEventBytes ?? DEFAULT_MAX_EVENT_BUFFERED_BYTES;
+    this.maxCriticalEventQueueBytes =
+      options.maxCriticalEventQueueBytes ?? DEFAULT_MAX_CRITICAL_EVENT_QUEUE_BYTES;
+    this.maxCriticalEventQueueEvents =
+      options.maxCriticalEventQueueEvents ?? DEFAULT_MAX_CRITICAL_EVENT_QUEUE_EVENTS;
     this.onClosed = options.onClosed;
 
     this.authTimer = setTimeout(() => {
@@ -118,35 +166,68 @@ export class WebSocketConnection {
     }
   }
 
-  /** Number of high-frequency events discarded because the client was slow. */
+  /** Number of events discarded because the client was slow. */
   public get droppedEvents(): number {
     return this.droppedEventCount;
   }
 
+  public getBackpressureStats(): RepConnectionBackpressureStats {
+    return {
+      eventsSent: this.sentEventCount,
+      eventsDroppedNormal: this.droppedNormalCount,
+      eventsDroppedHighFrequency: this.droppedHighFrequencyCount,
+      eventsDroppedTotal: this.droppedEventCount,
+      criticalEventsQueued: this.queuedCriticalCount,
+      criticalEventsSent: this.sentCriticalCount,
+      criticalEventsPending: this.criticalQueue.length,
+      criticalQueueMaxEvents: this.queueMaxEvents,
+      criticalQueueMaxBytes: this.queueMaxBytes,
+      criticalQueueBytesPending: this.criticalQueueBytes,
+      backpressureDisconnects: this.backpressureDisconnectCount,
+      criticalOverflowDisconnects: this.criticalOverflowDisconnectCount,
+      bufferedAmount: this.socket.bufferedAmount,
+      sequence: this.nextSequence,
+    };
+  }
+
   public sendEvent(event: string, data: unknown): void {
     if (!this.authenticated || this.closed) return;
-    if (this.socket.bufferedAmount >= this.maxBufferedEventBytes) {
-      this.droppedEventCount += 1;
-      if (this.droppedEventCount === 1) {
-        this.logger.warn("event_backpressure", {
-          connectionId: this.id,
-          bufferedAmount: this.socket.bufferedAmount,
-          maxBufferedEventBytes: this.maxBufferedEventBytes,
-        });
-      }
+
+    // The sequence advances for every accepted event attempt, including events
+    // discarded under backpressure. A consumer can therefore observe a gap and
+    // invalidate state instead of assuming that no event was lost.
+    const sequence = this.nextSequence;
+    this.nextSequence += 1;
+    const delivery = classifyRepEvent(event);
+
+    if (delivery !== "critical" && this.isSaturated()) {
+      this.recordDroppedEvent(delivery);
       return;
     }
+
     const message: RepEvent = {
       protocol: REP_PROTOCOL,
       version: REP_VERSION,
       type: "EVENT",
-      sequence: this.nextSequence,
+      sequence,
       timestamp: Date.now(),
       event,
       data,
     };
-    this.nextSequence += 1;
-    this.send(message);
+
+    if (delivery !== "critical") {
+      this.flushCriticalQueue();
+      this.sendEventMessage(serializeRepMessage(message));
+      return;
+    }
+
+    const serialized = serializeRepMessage(message);
+    if (this.criticalQueue.length > 0 || this.isSaturated()) {
+      this.enqueueCriticalEvent(serialized);
+      return;
+    }
+    this.sentCriticalCount += 1;
+    this.sendEventMessage(serialized);
   }
 
   public close(code = 1000, reason = "Closing connection.", errorCode?: RepErrorCode): void {
@@ -406,10 +487,100 @@ export class WebSocketConnection {
     }
   }
 
+  private isSaturated(): boolean {
+    return this.socket.bufferedAmount >= this.maxBufferedEventBytes;
+  }
+
+  private recordDroppedEvent(delivery: RepEventDeliveryClass): void {
+    this.droppedEventCount += 1;
+    if (delivery === "high-frequency") this.droppedHighFrequencyCount += 1;
+    else this.droppedNormalCount += 1;
+
+    if (this.droppedEventCount === 1) {
+      this.logger.warn("event_backpressure", {
+        connectionId: this.id,
+        bufferedAmount: this.socket.bufferedAmount,
+        maxBufferedEventBytes: this.maxBufferedEventBytes,
+        delivery,
+      });
+    }
+  }
+
+  private enqueueCriticalEvent(serialized: string): void {
+    const bytes = Buffer.byteLength(serialized, "utf8");
+    if (
+      this.criticalQueue.length >= this.maxCriticalEventQueueEvents ||
+      this.criticalQueueBytes + bytes > this.maxCriticalEventQueueBytes
+    ) {
+      this.criticalOverflowDisconnectCount += 1;
+      this.backpressureDisconnectCount += 1;
+      this.logger.warn("event_backpressure_disconnect", {
+        connectionId: this.id,
+        reason: "CRITICAL_QUEUE_OVERFLOW",
+        bufferedAmount: this.socket.bufferedAmount,
+        pendingEvents: this.criticalQueue.length,
+        pendingBytes: this.criticalQueueBytes,
+        maxCriticalEventQueueEvents: this.maxCriticalEventQueueEvents,
+        maxCriticalEventQueueBytes: this.maxCriticalEventQueueBytes,
+      });
+      this.criticalQueue.length = 0;
+      this.criticalQueueBytes = 0;
+      this.close(REP_EVENT_OVERFLOW_CLOSE_CODE, "Event backpressure overflow.");
+      return;
+    }
+
+    this.queuedCriticalCount += 1;
+    this.criticalQueue.push({ serialized, bytes });
+    this.criticalQueueBytes += bytes;
+    this.queueMaxEvents = Math.max(this.queueMaxEvents, this.criticalQueue.length);
+    this.queueMaxBytes = Math.max(this.queueMaxBytes, this.criticalQueueBytes);
+    this.flushCriticalQueue();
+  }
+
+  private flushCriticalQueue(): void {
+    if (this.flushingCriticalQueue || this.closed || !this.authenticated) return;
+    this.flushingCriticalQueue = true;
+    try {
+      while (this.criticalQueue.length > 0 && !this.isSaturated()) {
+        const next = this.criticalQueue.shift();
+        if (!next) break;
+        this.criticalQueueBytes -= next.bytes;
+        this.sentCriticalCount += 1;
+        this.sendEventMessage(next.serialized);
+      }
+    } finally {
+      this.flushingCriticalQueue = false;
+    }
+  }
+
+  private sendEventMessage(serialized: string): void {
+    if (this.closed) return;
+    try {
+      this.socket.send(serialized, (error?: Error) => {
+        if (error) {
+          this.logger.warn("send_failed", {
+            connectionId: this.id,
+            error: error.message,
+          });
+          return;
+        }
+        this.flushCriticalQueue();
+      });
+      this.sentEventCount += 1;
+    } catch (error) {
+      this.logger.warn("send_failed", {
+        connectionId: this.id,
+        error: error instanceof Error ? error.message : "Unknown send error",
+      });
+    }
+  }
+
   private cleanup(): void {
     if (this.closed) return;
     this.closed = true;
     clearTimeout(this.authTimer);
+    this.criticalQueue.length = 0;
+    this.criticalQueueBytes = 0;
     this.onClosed(this);
   }
 }
