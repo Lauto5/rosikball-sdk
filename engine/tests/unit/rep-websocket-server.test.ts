@@ -28,13 +28,33 @@ const player: PlayerSnapshot = {
   id: "p1",
   name: "Player",
   team: "red",
+  avatar: null,
   admin: false,
-  owner: false,
   bot: false,
+  color: null,
+  look: null,
+  card: null,
+  badges: null,
+  suspended: null,
   verified: false,
+  account: null,
+  auth: null,
+  conn: null,
+  input: 0,
+  country: null,
+  platform: null,
+  afk: false,
+  watchingAd: false,
+  captain: null,
+  roomAdmin: false,
+  position: null,
+  owner: false,
 };
 
-function createOperations(roomRef: { room: RoomInfo | null; players: PlayerSnapshot[] | null }): {
+function createOperations(
+  roomRef: { room: RoomInfo | null; players: PlayerSnapshot[] | null },
+  overrides: Partial<RepEngineOperations> = {},
+): {
   operations: RepEngineOperations;
   closeRoom: ReturnType<typeof vi.fn>;
 } {
@@ -59,6 +79,20 @@ function createOperations(roomRef: { room: RoomInfo | null; players: PlayerSnaps
       }),
       getRoomInfo: () => roomRef.room,
       getPlayers: () => roomRef.players,
+      getPlayer: async () => null,
+      getScores: async () => null,
+      getBallPosition: async () => null,
+      getTeamCaptain: async () => null,
+      getMap: async () => null,
+      getScoreboard: async () => null,
+      getPlatforms: async () => null,
+      getLeague: async () => null,
+      getReclaimKey: async () => null,
+      getPlayerBadges: async () => null,
+      getSuspensions: async () => null,
+      getAfkSeconds: async () => null,
+      getPlayerEnergy: async () => null,
+      getKickRateLimit: async () => null,
       createRoom: async (config) => {
         roomRef.room = {
           roomCode: "ABCDE",
@@ -80,6 +114,45 @@ function createOperations(roomRef: { room: RoomInfo | null; players: PlayerSnaps
       pauseGame: async () => ({ queued: true }),
       setTimeLimit: async () => ({ queued: true }),
       setScoreLimit: async () => ({ queued: true }),
+      playSound: async () => ({ queued: true }),
+      setRoomName: async () => ({ queued: true }),
+      setPublic: async () => ({ queued: true }),
+      setPassword: async () => ({ queued: true }),
+      setMaxPlayers: async () => ({ queued: true }),
+      setDiscord: async () => ({ queued: true }),
+      setPlatforms: async () => ({ queued: true }),
+      setLeague: async () => ({ queued: true }),
+      clearBans: async () => ({ queued: true }),
+      reorderPlayers: async () => ({ queued: true }),
+      mutePlayer: async () => ({ queued: true }),
+      unmutePlayer: async () => ({ queued: true }),
+      setPlayerAfk: async () => ({ queued: true }),
+      setTeamCaptain: async () => ({ queued: true }),
+      setRoomAdmins: async () => ({ queued: true }),
+      setTeamsLock: async () => ({ queued: true }),
+      suspendPlayer: async () => ({ queued: true }),
+      setPlayerBadges: async () => ({ queued: true }),
+      setAfkSeconds: async () => ({ queued: true }),
+      setPlayerAfkPaused: async () => ({ queued: true }),
+      setPlayerEnergy: async () => ({ queued: true }),
+      setField: async () => ({ queued: true }),
+      setMap: async () => ({ queued: true }),
+      setCustomStadium: async () => ({ queued: true }),
+      setDefaultStadium: async () => ({ queued: true }),
+      setKickRateLimit: async () => ({ queued: true }),
+      getMapScript: async () => ({
+        allowed: true,
+        map: "rules.js",
+        run: "map" as const,
+        name: "Rules",
+        off: false,
+        error: null,
+      }),
+      startRecording: async () => ({ queued: true }),
+      stopRecording: async () => ({ bytes: new Uint8Array([1, 2, 3, 4]) }),
+      saveReplay: async () => ({ queued: true }),
+      setMapScripts: async () => ({ queued: true }),
+      ...overrides,
     },
   };
 }
@@ -92,9 +165,9 @@ afterEach(async () => {
   await Promise.all(servers.splice(0).map((server) => server.stop().catch(() => undefined)));
 });
 
-async function startServer(token: string) {
+async function startServer(token: string, overrides: Partial<RepEngineOperations> = {}) {
   const roomRef: { room: RoomInfo | null; players: PlayerSnapshot[] | null } = { room: null, players: null };
-  const { operations, closeRoom } = createOperations(roomRef);
+  const { operations, closeRoom } = createOperations(roomRef, overrides);
   const eventSource = new FakeEventSource();
   const server = new RepWebSocketServer({
     requestHandler: createRepRequestHandler(operations),
@@ -193,5 +266,44 @@ describe("REP WebSocket server", () => {
     socket.send("{not-json");
     const [code] = (await once(socket, "close")) as [number, string];
     expect(code).toBe(1007);
+  });
+
+  it("transfers replay bytes in both directions without JSON encoding", async () => {
+    const saveReplay = vi.fn(async () => ({ queued: true }));
+    const { info } = await startServer("test-token", {
+      stopRecording: async () => ({ bytes: new Uint8Array([0, 255, 1, 128, 2]) }),
+      saveReplay,
+    });
+    const client = new RepClient({ url: info.url, token: info.token });
+    clients.push(client);
+    await client.connect();
+
+    await expect(client.requestBinary("room.stopRecording")).resolves.toEqual(
+      new Uint8Array([0, 255, 1, 128, 2]),
+    );
+
+    const replay = new Uint8Array(1024);
+    replay.fill(7);
+    await expect(
+      client.requestWithBytes("room.saveReplay", { name: "match.rep" }, replay),
+    ).resolves.toEqual({ queued: true });
+    expect(saveReplay).toHaveBeenCalledTimes(1);
+    const saved = saveReplay.mock.calls[0]?.[0] as { name: string; bytes: Uint8Array };
+    expect(saved.name).toBe("match.rep");
+    expect(Array.from(saved.bytes)).toEqual(Array.from(replay));
+  });
+
+  it("rejects binary frames for methods without a binary contract", async () => {
+    const { info } = await startServer("test-token");
+    const client = new RepClient({ url: info.url, token: info.token });
+    clients.push(client);
+    await client.connect();
+
+    await expect(client.requestBinary("room.getInfo")).rejects.toMatchObject({
+      code: "INVALID_MESSAGE",
+    });
+    await expect(
+      client.requestWithBytes("room.saveReplay", { name: "x" }, new Uint8Array()),
+    ).rejects.toMatchObject({ code: "INVALID_TRANSFER" });
   });
 });

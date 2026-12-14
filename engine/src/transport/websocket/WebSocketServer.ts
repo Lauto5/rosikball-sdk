@@ -10,8 +10,10 @@ import { generateRepToken, hashRepToken } from "./token.js";
 const LOOPBACK_HOST = "127.0.0.1";
 const DEFAULT_PORT = 0;
 const DEFAULT_MAX_PAYLOAD_BYTES = 1024 * 1024;
+const DEFAULT_MAX_BINARY_BYTES = 16 * 1024 * 1024;
 const DEFAULT_HEARTBEAT_INTERVAL_MS = 30_000;
 const DEFAULT_AUTH_TIMEOUT_MS = 5_000;
+const DEFAULT_MAX_EVENT_BUFFERED_BYTES = 1024 * 1024;
 const CLOSE_TIMEOUT_MS = 1_000;
 
 export interface RepServerEventSource {
@@ -25,6 +27,9 @@ export interface RepWebSocketServerOptions {
   /** Test-only override. Production servers always generate a fresh token. */
   token?: string;
   maxPayloadBytes?: number;
+  maxBinaryBytes?: number;
+  /** Drop events for clients whose socket queue exceeds this size. */
+  maxEventBufferBytes?: number;
   heartbeatIntervalMs?: number;
   authTimeoutMs?: number;
   logger?: RepLogger;
@@ -46,6 +51,8 @@ export class RepWebSocketServer {
   private readonly logger: RepLogger;
   private readonly port: number;
   private readonly maxPayloadBytes: number;
+  private readonly maxBinaryBytes: number;
+  private readonly maxEventBufferBytes: number;
   private readonly heartbeatIntervalMs: number;
   private readonly authTimeoutMs: number;
 
@@ -61,6 +68,9 @@ export class RepWebSocketServer {
     this.logger = options.logger ?? new ConsoleRepLogger();
     this.port = options.port ?? DEFAULT_PORT;
     this.maxPayloadBytes = options.maxPayloadBytes ?? DEFAULT_MAX_PAYLOAD_BYTES;
+    this.maxBinaryBytes = options.maxBinaryBytes ?? DEFAULT_MAX_BINARY_BYTES;
+    this.maxEventBufferBytes =
+      options.maxEventBufferBytes ?? DEFAULT_MAX_EVENT_BUFFERED_BYTES;
     this.heartbeatIntervalMs = options.heartbeatIntervalMs ?? DEFAULT_HEARTBEAT_INTERVAL_MS;
     this.authTimeoutMs = options.authTimeoutMs ?? DEFAULT_AUTH_TIMEOUT_MS;
   }
@@ -79,13 +89,16 @@ export class RepWebSocketServer {
     if (!Number.isFinite(this.maxPayloadBytes) || this.maxPayloadBytes <= 0) {
       throw new Error("The REP max payload must be a positive number of bytes.");
     }
+    if (!Number.isFinite(this.maxBinaryBytes) || this.maxBinaryBytes <= 0) {
+      throw new Error("The REP max binary payload must be a positive number of bytes.");
+    }
 
     const token = this.options.token ?? generateRepToken();
     const expectedTokenHash = hashRepToken(token);
     const server = new WebSocketServer({
       host: LOOPBACK_HOST,
       port: this.port,
-      maxPayload: this.maxPayloadBytes,
+      maxPayload: Math.max(this.maxPayloadBytes, this.maxBinaryBytes + 8 * 1024),
     });
     this.server = server;
 
@@ -186,6 +199,8 @@ export class RepWebSocketServer {
       requestHandler: this.options.requestHandler,
       logger: this.logger,
       maxMessageBytes: this.maxPayloadBytes,
+      maxBinaryBytes: this.maxBinaryBytes,
+      maxBufferedEventBytes: this.maxEventBufferBytes,
       authTimeoutMs: this.authTimeoutMs,
       onClosed: (closed) => {
         this.connections.delete(closed.id);

@@ -9,6 +9,12 @@ import {
   parseRepJson,
   parseRepServerIncoming,
   serializeRepMessage,
+  decodeRepBinaryFrame,
+  encodeRepBinaryFrame,
+  parseTransferMeta,
+  verifyTransfer,
+  type RepBinaryResponse,
+  type RepBinaryFrame,
   type RepAuthResult,
   type RepErrorCode,
   type RepEvent,
@@ -19,6 +25,8 @@ import type { RepRequestHandler } from "../../application/index.js";
 import type { RepLogger } from "./logger.js";
 import { verifyRepToken } from "./token.js";
 
+export const DEFAULT_MAX_EVENT_BUFFERED_BYTES = 1024 * 1024;
+
 export interface WebSocketConnectionOptions {
   id: number;
   socket: WebSocket;
@@ -27,6 +35,9 @@ export interface WebSocketConnectionOptions {
   requestHandler: RepRequestHandler;
   logger: RepLogger;
   maxMessageBytes: number;
+  maxBinaryBytes: number;
+  /** Drop events once the socket has this many bytes queued for delivery. */
+  maxBufferedEventBytes?: number;
   authTimeoutMs: number;
   onClosed: (connection: WebSocketConnection) => void;
 }
@@ -43,12 +54,15 @@ export class WebSocketConnection {
   private readonly requestHandler: RepRequestHandler;
   private readonly logger: RepLogger;
   private readonly maxMessageBytes: number;
+  private readonly maxBinaryBytes: number;
+  private readonly maxBufferedEventBytes: number;
   private readonly onClosed: (connection: WebSocketConnection) => void;
   private readonly authTimer: NodeJS.Timeout;
   private authenticated = false;
   private closed = false;
   private nextSequence = 0;
   private keepAlive = true;
+  private droppedEventCount = 0;
 
   public constructor(options: WebSocketConnectionOptions) {
     this.id = options.id;
@@ -57,6 +71,9 @@ export class WebSocketConnection {
     this.requestHandler = options.requestHandler;
     this.logger = options.logger;
     this.maxMessageBytes = options.maxMessageBytes;
+    this.maxBinaryBytes = options.maxBinaryBytes;
+    this.maxBufferedEventBytes =
+      options.maxBufferedEventBytes ?? DEFAULT_MAX_EVENT_BUFFERED_BYTES;
     this.onClosed = options.onClosed;
 
     this.authTimer = setTimeout(() => {
@@ -101,8 +118,24 @@ export class WebSocketConnection {
     }
   }
 
+  /** Number of high-frequency events discarded because the client was slow. */
+  public get droppedEvents(): number {
+    return this.droppedEventCount;
+  }
+
   public sendEvent(event: string, data: unknown): void {
     if (!this.authenticated || this.closed) return;
+    if (this.socket.bufferedAmount >= this.maxBufferedEventBytes) {
+      this.droppedEventCount += 1;
+      if (this.droppedEventCount === 1) {
+        this.logger.warn("event_backpressure", {
+          connectionId: this.id,
+          bufferedAmount: this.socket.bufferedAmount,
+          maxBufferedEventBytes: this.maxBufferedEventBytes,
+        });
+      }
+      return;
+    }
     const message: RepEvent = {
       protocol: REP_PROTOCOL,
       version: REP_VERSION,
@@ -140,8 +173,7 @@ export class WebSocketConnection {
   private handleMessage(data: RawData, isBinary: boolean): void {
     if (this.closed) return;
     if (isBinary) {
-      this.logger.warn("protocol_error", { connectionId: this.id, code: "INVALID_MESSAGE" });
-      this.close(1003, "Binary messages are not supported.");
+      void this.handleBinaryMessage(data);
       return;
     }
 
@@ -199,6 +231,118 @@ export class WebSocketConnection {
     void this.handleRequest(incoming.message);
   }
 
+  private async handleBinaryMessage(data: RawData): Promise<void> {
+    let frame: RepBinaryFrame;
+    try {
+      frame = decodeRepBinaryFrame(
+        typeof data === "string" ? Buffer.from(data) : Buffer.from(data as Buffer),
+      );
+    } catch (error) {
+      this.logger.warn("protocol_error", {
+        connectionId: this.id,
+        code: error instanceof RepError ? error.code : "INVALID_MESSAGE",
+      });
+      this.close(1007, error instanceof Error ? error.message : "Invalid binary frame.");
+      return;
+    }
+
+    if (frame.payload.byteLength > this.maxBinaryBytes) {
+      this.logger.warn("protocol_error", { connectionId: this.id, code: "PAYLOAD_TOO_LARGE" });
+      this.close(1009, "Binary payload is too large.");
+      return;
+    }
+
+    const parsed = parseRepServerIncoming(frame.header);
+    if (!parsed.ok || parsed.message.type !== "REQUEST") {
+      const id = parsed.ok ? undefined : parsed.id;
+      if (id) {
+        this.send(createRepErrorResponse(
+          id,
+          new RepError(
+            parsed.ok ? "INVALID_MESSAGE" : parsed.error.code,
+            parsed.ok ? "Binary frames must carry a REQUEST." : parsed.error.message,
+          ).toPayload(),
+        ));
+      } else {
+        this.close(1007, parsed.ok ? "Invalid binary request." : parsed.error.message);
+      }
+      return;
+    }
+
+    if (!this.authenticated) {
+      this.logger.warn("connection_rejected", { connectionId: this.id, reason: "AUTH_REQUIRED" });
+      this.send(
+        createRepErrorResponse(
+          parsed.message.id,
+          new RepError("AUTH_REQUIRED", "Authenticate before sending requests.").toPayload(),
+        ),
+      );
+      this.close(1008, "Authentication required.");
+      return;
+    }
+
+    const request = parsed.message;
+    if (request.method !== "room.saveReplay" && request.method !== "room.stopRecording") {
+      this.send(
+        createRepErrorResponse(
+          request.id,
+          new RepError("INVALID_MESSAGE", "This method does not use a binary transfer.").toPayload(),
+        ),
+      );
+      return;
+    }
+
+    const transfer = parseTransferMeta((frame.header as Record<string, unknown>).transfer);
+    if (request.method === "room.saveReplay") {
+      if (!transfer) {
+        this.send(
+          createRepErrorResponse(
+            request.id,
+            new RepError("INVALID_TRANSFER", "A replay upload needs transfer metadata.").toPayload(),
+          ),
+        );
+        return;
+      }
+      try {
+        verifyTransfer(transfer, frame.payload);
+      } catch (error) {
+        this.send(
+          createRepErrorResponse(
+            request.id,
+            error instanceof RepError
+              ? error.toPayload()
+              : new RepError("INVALID_TRANSFER", "The replay upload is invalid.").toPayload(),
+          ),
+        );
+        return;
+      }
+      if (
+        typeof request.params !== "object" ||
+        request.params === null ||
+        Array.isArray(request.params)
+      ) {
+        this.send(
+          createRepErrorResponse(
+            request.id,
+            new RepError("INVALID_PARAMS", "Replay metadata must be an object.").toPayload(),
+          ),
+        );
+        return;
+      }
+      request.params = { ...request.params, bytes: frame.payload };
+    } else if (frame.payload.byteLength !== 0 || transfer) {
+      this.send(
+        createRepErrorResponse(
+          request.id,
+          new RepError("INVALID_TRANSFER", "A recording download takes no upload payload.").toPayload(),
+        ),
+      );
+      return;
+    }
+
+    await this.handleRequest(request);
+  }
+
   private handleAuth(token: string): void {
     if (this.authenticated) {
       this.logger.warn("protocol_error", { connectionId: this.id, code: "INVALID_MESSAGE" });
@@ -226,6 +370,27 @@ export class WebSocketConnection {
       method: request.method,
     });
     const response = await this.requestHandler.handle(request);
+    if ("binary" in response) {
+      const binary = response.binary;
+      const { binary: _binary, ...header } = response as RepBinaryResponse;
+      try {
+        this.socket.send(
+          encodeRepBinaryFrame(
+            {
+              ...header,
+              transfer: { id: binary.id, size: binary.size, sha256: binary.sha256 },
+            },
+            binary.bytes,
+          ),
+        );
+      } catch (error) {
+        this.logger.warn("send_failed", {
+          connectionId: this.id,
+          error: error instanceof Error ? error.message : "Unknown send error",
+        });
+      }
+      return;
+    }
     this.send(response);
   }
 

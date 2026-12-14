@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import WebSocket from "ws";
 
 import {
@@ -7,6 +7,12 @@ import {
   RepError,
   parseRepClientIncoming,
   serializeRepMessage,
+  decodeRepBinaryFrame,
+  encodeRepBinaryFrame,
+  parseTransferMeta,
+  verifyTransfer,
+  MAX_REPLAY_BYTES,
+  type RepTransferMeta,
   type RepEvent,
   type RepErrorCode,
   type RepErrorPayload,
@@ -17,10 +23,11 @@ const SOCKET_OPEN = 1;
 const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
 const DEFAULT_CONNECT_TIMEOUT_MS = 15_000;
 const DEFAULT_CLOSE_TIMEOUT_MS = 2_000;
+const DEFAULT_BINARY_TIMEOUT_MS = 60_000;
 
 export interface RepClientSocket {
   readyState: number;
-  send(data: string): void;
+  send(data: string | Uint8Array): void;
   close(code?: number, reason?: string): void;
   terminate?(): void;
   on(event: string, listener: (...args: unknown[]) => void): unknown;
@@ -49,6 +56,7 @@ export type RepEventListener<T = unknown> = (data: T, meta: RepEventMeta) => voi
 
 export interface RepRequestOptions {
   timeoutMs?: number;
+  signal?: AbortSignal;
 }
 
 function defaultSocketFactory(url: string): RepClientSocket {
@@ -69,6 +77,7 @@ interface PendingRequest {
   resolve: (value: unknown) => void;
   reject: (error: Error) => void;
   timer: NodeJS.Timeout;
+  cleanup?: () => void;
 }
 
 interface PendingAuth {
@@ -153,7 +162,7 @@ export class RepClient {
             );
           }
         });
-        socket.on("message", (data) => this.handleMessage(data));
+        socket.on("message", (data, isBinary) => this.handleMessage(data, isBinary === true));
         socket.on("close", (code, reason) => this.handleClose(code, reason));
         socket.on("error", (error) => this.handleSocketError(error));
       });
@@ -194,17 +203,32 @@ export class RepClient {
       ...(params !== undefined ? { params } : {}),
     };
 
+    if (options.signal?.aborted) {
+      return Promise.reject(new RepError("TRANSFER_ABORTED", `REP request "${method}" was aborted.`));
+    }
+
     return new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
         reject(new RepError("REQUEST_TIMEOUT", `REP request "${method}" timed out after ${timeoutMs} ms.`));
       }, timeoutMs);
       timer.unref?.();
+      const onAbort = options.signal
+        ? () => {
+            clearTimeout(timer);
+            this.pending.delete(id);
+            reject(new RepError("TRANSFER_ABORTED", `REP request "${method}" was aborted.`));
+          }
+        : undefined;
+      options.signal?.addEventListener("abort", onAbort!, { once: true });
 
       this.pending.set(id, {
         resolve: (value) => resolve(value as T),
         reject,
         timer,
+        ...(onAbort
+          ? { cleanup: () => options.signal?.removeEventListener("abort", onAbort) }
+          : {}),
       });
 
       try {
@@ -212,6 +236,98 @@ export class RepClient {
       } catch (error) {
         clearTimeout(timer);
         this.pending.delete(id);
+        options.signal?.removeEventListener("abort", onAbort!);
+        reject(new RepError("CONNECTION_CLOSED", "Failed to send the REP request.", { cause: error }));
+      }
+    });
+  }
+
+  /** Sends a binary REP request and resolves the raw response bytes. */
+  public requestBinary(
+    method: string,
+    params?: unknown,
+    options: RepRequestOptions = {},
+  ): Promise<Uint8Array> {
+    return this.sendBinaryRequest(method, params, undefined, options) as Promise<Uint8Array>;
+  }
+
+  /** Sends a binary upload and resolves the normal JSON action result. */
+  public requestWithBytes<T = unknown>(
+    method: string,
+    params: unknown,
+    bytes: Uint8Array,
+    options: RepRequestOptions = {},
+  ): Promise<T> {
+    if (bytes.byteLength === 0 || bytes.byteLength > MAX_REPLAY_BYTES) {
+      return Promise.reject(
+        new RepError("INVALID_TRANSFER", "Binary uploads must contain 1 byte to 16 MB."),
+      );
+    }
+    return this.sendBinaryRequest(method, params, bytes, options) as Promise<T>;
+  }
+
+  private sendBinaryRequest(
+    method: string,
+    params: unknown,
+    bytes: Uint8Array | undefined,
+    options: RepRequestOptions,
+  ): Promise<unknown> {
+    if (!this.connectedFlag || !this.socket) {
+      return Promise.reject(new RepError("NOT_CONNECTED", "The REP client is not connected."));
+    }
+    if (options.signal?.aborted) {
+      return Promise.reject(new RepError("TRANSFER_ABORTED", `REP request "${method}" was aborted.`));
+    }
+
+    const id = randomUUID();
+    const timeoutMs = options.timeoutMs ?? Math.max(this.requestTimeoutMs, DEFAULT_BINARY_TIMEOUT_MS);
+    const transfer: RepTransferMeta | undefined = bytes
+      ? {
+          id,
+          size: bytes.byteLength,
+          sha256: createHash("sha256").update(bytes).digest("hex"),
+        }
+      : undefined;
+    const request: RepRequest & { transfer?: RepTransferMeta } = {
+      protocol: REP_PROTOCOL,
+      version: REP_VERSION,
+      type: "REQUEST",
+      id,
+      method,
+      ...(params !== undefined ? { params } : {}),
+      ...(transfer ? { transfer } : {}),
+    };
+
+    return new Promise<unknown>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new RepError("REQUEST_TIMEOUT", `REP request "${method}" timed out after ${timeoutMs} ms.`));
+      }, timeoutMs);
+      timer.unref?.();
+      const onAbort = options.signal
+        ? () => {
+            clearTimeout(timer);
+            this.pending.delete(id);
+            reject(new RepError("TRANSFER_ABORTED", `REP request "${method}" was aborted.`));
+          }
+        : undefined;
+      options.signal?.addEventListener("abort", onAbort!, { once: true });
+
+      this.pending.set(id, {
+        resolve,
+        reject,
+        timer,
+        ...(onAbort
+          ? { cleanup: () => options.signal?.removeEventListener("abort", onAbort) }
+          : {}),
+      });
+
+      try {
+        this.socket?.send(encodeRepBinaryFrame(request, bytes ?? new Uint8Array()));
+      } catch (error) {
+        clearTimeout(timer);
+        this.pending.delete(id);
+        options.signal?.removeEventListener("abort", onAbort!);
         reject(new RepError("CONNECTION_CLOSED", "Failed to send the REP request.", { cause: error }));
       }
     });
@@ -272,7 +388,25 @@ export class RepClient {
     this.handleClosed(new RepError("CONNECTION_CLOSED", "The REP client disconnected."));
   }
 
-  private handleMessage(data: unknown): void {
+  private handleMessage(data: unknown, isBinary = false): void {
+    if (
+      typeof data === "object" &&
+      data !== null &&
+      "data" in data &&
+      (data as { data?: unknown }).data !== undefined
+    ) {
+      const eventData = (data as { data: unknown }).data;
+      const looksBinary =
+        isBinary ||
+        eventData instanceof ArrayBuffer ||
+        (typeof eventData === "object" && eventData !== null && !(eventData instanceof Uint8Array));
+      this.handleMessage(eventData, looksBinary);
+      return;
+    }
+    if (isBinary || data instanceof ArrayBuffer) {
+      this.handleBinaryResponse(data);
+      return;
+    }
     let value: unknown;
     try {
       value = JSON.parse(readText(data)) as unknown;
@@ -299,12 +433,68 @@ export class RepClient {
       if (!pending) return;
       this.pending.delete(message.id);
       clearTimeout(pending.timer);
+      pending.cleanup?.();
       if (message.ok) pending.resolve(message.result);
       else pending.reject(this.toError(message.error));
       return;
     }
 
     this.handleEvent(message);
+  }
+
+  private handleBinaryResponse(data: unknown): void {
+    let frame;
+    try {
+      const bytes =
+        data instanceof ArrayBuffer
+          ? Buffer.from(new Uint8Array(data))
+          : Buffer.from(data as Uint8Array);
+      frame = decodeRepBinaryFrame(bytes);
+    } catch (error) {
+      this.options.onProtocolError?.(
+        error instanceof RepError
+          ? error
+          : new RepError("INVALID_MESSAGE", "The server sent an invalid binary frame.", { cause: error }),
+      );
+      return;
+    }
+
+    const parsed = parseRepClientIncoming(frame.header);
+    if (!parsed.ok || parsed.message.type !== "RESPONSE") {
+      this.options.onProtocolError?.(
+        parsed.ok
+          ? new RepError("INVALID_MESSAGE", "Binary frames must carry a RESPONSE.")
+          : parsed.error,
+      );
+      return;
+    }
+    const response = parsed.message;
+    const pending = this.pending.get(response.id);
+    if (!pending) return;
+    this.pending.delete(response.id);
+    clearTimeout(pending.timer);
+    pending.cleanup?.();
+    if (!response.ok) {
+      pending.reject(this.toError(response.error));
+      return;
+    }
+    const transfer = parseTransferMeta(
+      (frame.header as Record<string, unknown>).transfer,
+    );
+    try {
+      if (!transfer) {
+        throw new RepError("INVALID_TRANSFER", "The binary response has no transfer metadata.");
+      }
+      verifyTransfer(transfer, frame.payload);
+    } catch (error) {
+      pending.reject(
+        error instanceof RepError
+          ? error
+          : new RepError("INVALID_TRANSFER", "The binary response failed validation."),
+      );
+      return;
+    }
+    pending.resolve(new Uint8Array(frame.payload));
   }
 
   private handleEvent(event: RepEvent): void {
@@ -346,6 +536,7 @@ export class RepClient {
     this.failAuth(error);
     for (const [id, pending] of this.pending) {
       clearTimeout(pending.timer);
+      pending.cleanup?.();
       pending.reject(error);
       this.pending.delete(id);
     }

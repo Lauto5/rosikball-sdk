@@ -44,6 +44,7 @@ export interface ChromiumHostOptions {
 interface ChromiumRoomState {
   code: string;
   link: string | null;
+  reclaimKey: string | null;
   gameRunning: boolean;
   players: RosikPlayer[];
   snapshots: number;
@@ -226,15 +227,15 @@ function normalizePlayer(input: unknown): RosikPlayer {
     typeof input === "object" && input !== null
       ? (input as Record<string, unknown>)
       : {};
-  return {
+  // The browser bridge already sends a plain, serializable player snapshot.
+  // Keep every host-provided field and only guarantee the required ones.
+  const player: RosikPlayer = {
+    ...(source as Record<string, unknown>),
     id: String(source.id ?? ""),
     name: typeof source.name === "string" ? source.name : "",
     team: typeof source.team === "string" ? source.team : "spec",
-    admin: source.admin === true,
-    owner: source.owner === true,
-    bot: source.bot === true,
-    verified: source.verified === true,
   };
+  return player;
 }
 
 function normalizeState(input: unknown): ChromiumRoomState {
@@ -249,9 +250,14 @@ function normalizeState(input: unknown): ChromiumRoomState {
     typeof source.link === "string" && source.link.length > 0
       ? source.link
       : null;
+  const reclaimKey =
+    typeof source.reclaimKey === "string" && source.reclaimKey.length > 0
+      ? source.reclaimKey
+      : null;
   return {
     code: typeof source.code === "string" ? source.code : "",
     link,
+    reclaimKey,
     gameRunning: source.gameRunning === true,
     players,
     snapshots: Number.isFinite(source.snapshots) ? Number(source.snapshots) : 0,
@@ -262,6 +268,7 @@ function normalizeState(input: unknown): ChromiumRoomState {
 const EMPTY_STATE: ChromiumRoomState = {
   code: "",
   link: null,
+  reclaimKey: null,
   gameRunning: false,
   players: [],
   snapshots: 0,
@@ -310,8 +317,15 @@ class ChromiumRoom implements RosikRoom {
     return this.host.invoke("stopGame", []);
   }
 
-  public pauseGame(on?: boolean, by?: string | null): Promise<boolean> {
-    return this.host.invoke("pauseGame", [on ?? true, by ?? null]);
+  public pauseGame(
+    on?: boolean,
+    by?: string | null,
+    freeze?: Record<string, unknown>,
+  ): Promise<boolean> {
+    return this.host.invoke(
+      "pauseGame",
+      freeze === undefined ? [on ?? true, by ?? null] : [on ?? true, by ?? null, freeze],
+    );
   }
 
   public setPlayerTeam(playerId: string, team: RosikTeam): Promise<boolean> {
@@ -338,6 +352,58 @@ class ChromiumRoom implements RosikRoom {
     return this.host.invoke("clearBan", [playerId]);
   }
 
+  public clearBans(): Promise<boolean> {
+    return this.host.invoke("clearBans", []);
+  }
+
+  public reorderPlayers(ids: string[], moveToTop?: boolean): Promise<boolean> {
+    return this.host.invoke("reorderPlayers", [ids, moveToTop ?? false]);
+  }
+
+  public mutePlayer(playerId: string, minutes?: number | null): Promise<boolean> {
+    return this.host.invoke("mutePlayer", [playerId, minutes ?? null]);
+  }
+
+  public unmutePlayer(playerId: string): Promise<boolean> {
+    return this.host.invoke("unmutePlayer", [playerId]);
+  }
+
+  public setPlayerAfk(playerId: string, afk: boolean): Promise<boolean> {
+    return this.host.invoke("setPlayerAfk", [playerId, afk]);
+  }
+
+  public setTeamCaptain(team: string, playerId: string | null): Promise<boolean> {
+    return this.host.invoke("setTeamCaptain", [team, playerId]);
+  }
+
+  public setRoomAdmins(accountIds: string[]): Promise<boolean> {
+    return this.host.invoke("setRoomAdmins", [accountIds]);
+  }
+
+  public setTeamsLock(locked: boolean): Promise<boolean> {
+    return this.host.invoke("setTeamsLock", [locked]);
+  }
+
+  public suspendPlayer(playerId: string, seconds: number | null): Promise<boolean> {
+    return this.host.invoke("suspendPlayer", [playerId, seconds]);
+  }
+
+  public setPlayerBadges(playerId: string, badges: unknown): Promise<boolean> {
+    return this.host.invoke("setPlayerBadges", [playerId, badges]);
+  }
+
+  public setAfkSeconds(seconds: number | null): Promise<boolean> {
+    return this.host.invoke("setAfkSeconds", [seconds]);
+  }
+
+  public setPlayerAfkPaused(playerId: string, paused: boolean): Promise<boolean> {
+    return this.host.invoke("setPlayerAfkPaused", [playerId, paused]);
+  }
+
+  public setPlayerEnergy(playerId: string, points: number): Promise<boolean> {
+    return this.host.invoke("setPlayerEnergy", [playerId, points]);
+  }
+
   public sendAnnouncement(
     text: string,
     targetId?: string | null,
@@ -360,6 +426,436 @@ class ChromiumRoom implements RosikRoom {
 
   public setScoreLimit(goals: number): Promise<boolean> {
     return this.host.invoke("setScoreLimit", [goals]);
+  }
+
+  public setField(field: string): Promise<boolean> {
+    return this.host.invoke("setField", [field]);
+  }
+
+  public setMap(map: unknown): Promise<boolean> {
+    return this.host.invoke("setMap", [map]);
+  }
+
+  public setCustomStadium(text: string): Promise<boolean> {
+    return this.host.invoke("setCustomStadium", [text]);
+  }
+
+  public setDefaultStadium(name: string): Promise<boolean> {
+    return this.host.invoke("setDefaultStadium", [name]);
+  }
+
+  public setKickRateLimit(
+    min?: number,
+    rate?: number,
+    burst?: number,
+  ): Promise<boolean> {
+    return this.host.invoke("setKickRateLimit", [min, rate, burst]);
+  }
+
+  public playSound(
+    name: string,
+    target?: string | null,
+    options?: Record<string, unknown>,
+  ): Promise<boolean> {
+    return this.host.invoke("playSound", [name, target ?? null, options ?? {}]);
+  }
+
+  public setRoomName(name: string): Promise<boolean> {
+    return this.host.invoke("setRoomName", [name]);
+  }
+
+  public setPublic(enabled: boolean): Promise<boolean> {
+    return this.host.invoke("setPublic", [enabled]);
+  }
+
+  public setPassword(password: string): Promise<boolean> {
+    return this.host.invoke("setPassword", [password]);
+  }
+
+  public setMaxPlayers(maxPlayers: number): Promise<boolean> {
+    return this.host.invoke("setMaxPlayers", [maxPlayers]);
+  }
+
+  public setDiscord(link: string): Promise<boolean> {
+    return this.host.invoke("setDiscord", [link]);
+  }
+
+  public setPlatforms(platforms: string): Promise<boolean> {
+    return this.host.invoke("setPlatforms", [platforms]);
+  }
+
+  public setLeague(enabled: boolean): Promise<boolean> {
+    return this.host.invoke("setLeague", [enabled]);
+  }
+
+  public getPlayer(playerId: string): Promise<unknown> {
+    return this.host.read("getPlayer", [playerId]);
+  }
+
+  public getScores(): Promise<unknown> {
+    return this.host.read("getScores", []);
+  }
+
+  public getBallPosition(ballId?: string | null): Promise<unknown> {
+    return this.host.read("getBallPosition", ballId == null ? [] : [ballId]);
+  }
+
+  public getTeamCaptain(team: string): Promise<unknown> {
+    return this.host.read("getTeamCaptain", [team]);
+  }
+
+  public getMap(): Promise<unknown> {
+    return this.host.read("getMap", []);
+  }
+
+  public getScoreboard(): Promise<unknown> {
+    return this.host.read("getScoreboard", []);
+  }
+
+  public getPlatforms(): Promise<unknown> {
+    return this.host.read("getPlatforms", []);
+  }
+
+  public getLeague(): Promise<unknown> {
+    return this.host.read("getLeague", []);
+  }
+
+  public getPlayerBadges(playerId: string): Promise<unknown> {
+    return this.host.read("getPlayerBadges", [playerId]);
+  }
+
+  public getSuspensions(): Promise<unknown> {
+    return this.host.read("getSuspensions", []);
+  }
+
+  public getAfkSeconds(): Promise<unknown> {
+    return this.host.read("getAfkSeconds", []);
+  }
+
+  public getPlayerEnergy(playerId: string): Promise<unknown> {
+    return this.host.read("getPlayerEnergy", [playerId]);
+  }
+
+  public get reclaimKey(): string {
+    return this.host.cachedState().reclaimKey ?? "";
+  }
+
+  public setDiscProperties(index: number, props: unknown): Promise<boolean> {
+    return this.host.invoke("setDiscProperties", [index, props]);
+  }
+
+  public setPlayerDiscProperties(playerId: string, props: unknown): Promise<boolean> {
+    return this.host.invoke("setPlayerDiscProperties", [playerId, props]);
+  }
+
+  public setBallProperties(props: unknown, ballId?: string | null): Promise<boolean> {
+    return this.host.invoke(
+      "setBallProperties",
+      ballId == null ? [props] : [props, ballId],
+    );
+  }
+
+  public setBall(ballId: string, props: unknown): Promise<boolean> {
+    return this.host.invoke("setBall", [ballId, props]);
+  }
+
+  public removeBall(ballId: string): Promise<boolean> {
+    return this.host.invoke("removeBall", [ballId]);
+  }
+
+  public clearBalls(): Promise<boolean> {
+    return this.host.invoke("clearBalls", []);
+  }
+
+  public setTimer(timerId: string, seconds: number, options?: unknown): Promise<boolean> {
+    return this.host.invoke("setTimer", [timerId, seconds, options ?? {}]);
+  }
+
+  public clearTimer(timerId: string): Promise<boolean> {
+    return this.host.invoke("clearTimer", [timerId]);
+  }
+
+  public clearTimers(): Promise<boolean> {
+    return this.host.invoke("clearTimers", []);
+  }
+
+  public setHud(hudId: string, widget: unknown): Promise<boolean> {
+    return this.host.invoke("setHud", [hudId, widget]);
+  }
+
+  public clearHud(): Promise<boolean> {
+    return this.host.invoke("clearHud", []);
+  }
+
+  public setBarrier(barrierId: string, barrier: unknown): Promise<boolean> {
+    return this.host.invoke("setBarrier", [barrierId, barrier]);
+  }
+
+  public clearBarriers(): Promise<boolean> {
+    return this.host.invoke("clearBarriers", []);
+  }
+
+  public setMarker(markerId: string, marker: unknown): Promise<boolean> {
+    return this.host.invoke("setMarker", [markerId, marker]);
+  }
+
+  public clearMarkers(): Promise<boolean> {
+    return this.host.invoke("clearMarkers", []);
+  }
+
+  public setPlayerEffect(playerId: string, name: string, effect: unknown): Promise<boolean> {
+    return this.host.invoke("setPlayerEffect", [playerId, name, effect]);
+  }
+
+  public setLight(ids: unknown, props: unknown, seconds?: number): Promise<boolean> {
+    return this.host.invoke("setLight", [ids, props, seconds ?? 0]);
+  }
+
+  public setGlobalLight(props: unknown, seconds?: number): Promise<boolean> {
+    return this.host.invoke("setGlobalLight", [props, seconds ?? 0]);
+  }
+
+  public resetLights(seconds?: number): Promise<boolean> {
+    return this.host.invoke("resetLights", [seconds ?? 0]);
+  }
+
+  public addBot(team: string, options?: unknown): Promise<boolean> {
+    return this.host.invoke("addBot", [team, options ?? {}]);
+  }
+
+  public removeBot(playerId: string): Promise<boolean> {
+    return this.host.invoke("removeBot", [playerId]);
+  }
+
+  public setBotTarget(playerId: string, point: unknown): Promise<boolean> {
+    return this.host.invoke("setBotTarget", [playerId, point]);
+  }
+
+  public setBotAim(playerId: string, point: unknown): Promise<boolean> {
+    return this.host.invoke("setBotAim", [playerId, point]);
+  }
+
+  public setBotHints(hints: unknown): Promise<boolean> {
+    return this.host.invoke("setBotHints", [hints]);
+  }
+
+  public startRecording(): Promise<boolean> {
+    return this.host.invoke("startRecording", []);
+  }
+
+  public stopRecording(): Promise<Uint8Array> {
+    return this.host.readBinary("stopRecording", []);
+  }
+
+  public saveReplay(bytes: Uint8Array, name: string): Promise<boolean> {
+    return this.host.invokeBinary("saveReplay", [name], bytes);
+  }
+
+  public setMapScripts(enabled: boolean): Promise<boolean> {
+    return this.host.invoke("setMapScripts", [enabled]);
+  }
+
+  public getMapScript(): Promise<unknown> {
+    return this.host.read("getMapScript", []);
+  }
+
+  public setTeamColors(
+    team: string,
+    angle: number,
+    textColor: number,
+    colors: unknown,
+  ): Promise<boolean> {
+    return this.host.invoke("setTeamColors", [team, angle, textColor, colors]);
+  }
+
+  public setObject(objectId: string, object: unknown): Promise<boolean> {
+    return this.host.invoke("setObject", [objectId, object]);
+  }
+
+  public removeObject(objectId: string): Promise<boolean> {
+    return this.host.invoke("removeObject", [objectId]);
+  }
+
+  public clearObjects(): Promise<boolean> {
+    return this.host.invoke("clearObjects", []);
+  }
+
+  public setScoreboard(entries: unknown): Promise<boolean> {
+    return this.host.invoke("setScoreboard", [entries]);
+  }
+
+  public setMobileScoreboard(board: unknown, playerId?: string | null): Promise<boolean> {
+    return this.host.invoke(
+      "setMobileScoreboard",
+      playerId == null ? [board] : [board, playerId],
+    );
+  }
+
+  public setScoreboardPopup(lines: unknown): Promise<boolean> {
+    return this.host.invoke("setScoreboardPopup", [lines]);
+  }
+
+  public setRoomNotice(notice: unknown): Promise<boolean> {
+    return this.host.invoke("setRoomNotice", [notice]);
+  }
+
+  public setGoalMessages(enabled: boolean): Promise<boolean> {
+    return this.host.invoke("setGoalMessages", [enabled]);
+  }
+
+  public setPlayerSpawn(playerId: string, point: unknown): Promise<boolean> {
+    return this.host.invoke("setPlayerSpawn", [playerId, point]);
+  }
+
+  public setPlayerAvatar(playerId: string, avatar: string | null): Promise<boolean> {
+    return this.host.invoke("setPlayerAvatar", [playerId, avatar]);
+  }
+
+  public setPlayerColor(playerId: string, color: string | null): Promise<boolean> {
+    return this.host.invoke("setPlayerColor", [playerId, color]);
+  }
+
+  public setPlayerLook(playerId: string, look: unknown): Promise<boolean> {
+    return this.host.invoke("setPlayerLook", [playerId, look]);
+  }
+
+  public setTeamLook(team: string, look: unknown): Promise<boolean> {
+    return this.host.invoke("setTeamLook", [team, look]);
+  }
+
+  public setThreeMen(value: unknown): Promise<boolean> {
+    return this.host.invoke("setThreeMen", [value]);
+  }
+
+  public setKickoffTouch(value: unknown): Promise<boolean> {
+    return this.host.invoke("setKickoffTouch", [value]);
+  }
+
+  public setNoWaller(value: unknown): Promise<boolean> {
+    return this.host.invoke("setNoWaller", [value]);
+  }
+
+  public setEnergyRules(rules: unknown): Promise<boolean> {
+    return this.host.invoke("setEnergyRules", [rules]);
+  }
+
+  public setGoalColor(goal: number, color: string | null): Promise<boolean> {
+    return this.host.invoke("setGoalColor", [goal, color]);
+  }
+
+  public setGoalTeam(goal: number, team: string | null): Promise<boolean> {
+    return this.host.invoke("setGoalTeam", [goal, team]);
+  }
+
+  public setPlayerCard(playerId: string, lines: unknown): Promise<boolean> {
+    return this.host.invoke("setPlayerCard", [playerId, lines]);
+  }
+
+  public scoreGoal(team: string, scorerId?: string | null): Promise<boolean> {
+    return this.host.invoke(
+      "scoreGoal",
+      scorerId == null ? [team, null] : [team, scorerId],
+    );
+  }
+
+  public getDiscCount(): Promise<unknown> {
+    return this.host.read("getDiscCount", []);
+  }
+
+  public getDiscProperties(index: number): Promise<unknown> {
+    return this.host.read("getDiscProperties", [index]);
+  }
+
+  public getBallProperties(ballId?: string | null): Promise<unknown> {
+    return this.host.read("getBallProperties", ballId == null ? [] : [ballId]);
+  }
+
+  public getBalls(): Promise<unknown> {
+    return this.host.read("getBalls", []);
+  }
+
+  public getPlayerDiscProperties(playerId: string): Promise<unknown> {
+    return this.host.read("getPlayerDiscProperties", [playerId]);
+  }
+
+  public getGoals(): Promise<unknown> {
+    return this.host.read("getGoals", []);
+  }
+
+  public getZones(): Promise<unknown> {
+    return this.host.read("getZones", []);
+  }
+
+  public getObjects(): Promise<unknown> {
+    return this.host.read("getObjects", []);
+  }
+
+  public getPlayerLook(playerId: string): Promise<unknown> {
+    return this.host.read("getPlayerLook", [playerId]);
+  }
+
+  public getTeamLook(team: string): Promise<unknown> {
+    return this.host.read("getTeamLook", [team]);
+  }
+
+  public getThreeMen(): Promise<unknown> {
+    return this.host.read("getThreeMen", []);
+  }
+
+  public getKickoffTouch(): Promise<unknown> {
+    return this.host.read("getKickoffTouch", []);
+  }
+
+  public getNoWaller(): Promise<unknown> {
+    return this.host.read("getNoWaller", []);
+  }
+
+  public getEnergyRules(): Promise<unknown> {
+    return this.host.read("getEnergyRules", []);
+  }
+
+  public getTimers(): Promise<unknown> {
+    return this.host.read("getTimers", []);
+  }
+
+  public getHud(): Promise<unknown> {
+    return this.host.read("getHud", []);
+  }
+
+  public getAreas(): Promise<unknown> {
+    return this.host.read("getAreas", []);
+  }
+
+  public getPoints(): Promise<unknown> {
+    return this.host.read("getPoints", []);
+  }
+
+  public isInArea(area: string | number, point: unknown): Promise<unknown> {
+    return this.host.read("isInArea", [area, point]);
+  }
+
+  public getBarriers(): Promise<unknown> {
+    return this.host.read("getBarriers", []);
+  }
+
+  public getMarkers(): Promise<unknown> {
+    return this.host.read("getMarkers", []);
+  }
+
+  public getPlayerEffects(playerId: string): Promise<unknown> {
+    return this.host.read("getPlayerEffects", [playerId]);
+  }
+
+  public getLights(): Promise<unknown> {
+    return this.host.read("getLights", []);
+  }
+
+  public getGlobalLight(): Promise<unknown> {
+    return this.host.read("getGlobalLight", []);
+  }
+
+  public getBotHints(): Promise<unknown> {
+    return this.host.read("getBotHints", []);
   }
 
   public dispatchEvent(name: string, args: unknown[]): void {
@@ -525,15 +1021,47 @@ export class ChromiumHost implements RosikBallHost {
           }
           global.__rosikChromiumRoom = room;
 
-          const toPlayer = (player: any): RosikPlayer => ({
-            id: String(player?.id ?? ""),
-            name: typeof player?.name === "string" ? player.name : "",
-            team: typeof player?.team === "string" ? player.team : "spec",
-            admin: player?.admin === true,
-            owner: player?.owner === true,
-            bot: player?.bot === true,
-            verified: player?.verified === true,
-          });
+          const plain = (value: any): any => {
+            if (value === undefined) return null;
+            try {
+              return JSON.parse(JSON.stringify(value));
+            } catch {
+              return null;
+            }
+          };
+
+          const toPlayer = (player: any): RosikPlayer => {
+            const p = player ?? {};
+            return {
+              id: String(p.id ?? ""),
+              name: typeof p.name === "string" ? p.name : "",
+              team: typeof p.team === "string" ? p.team : "spec",
+              avatar: typeof p.avatar === "string" ? p.avatar : null,
+              admin: p.admin === true,
+              bot: p.bot === true,
+              color: typeof p.color === "string" ? p.color : null,
+              look: plain(p.look),
+              card: plain(p.card),
+              badges: plain(p.badges),
+              suspended: plain(p.suspended),
+              verified: p.verified === true,
+              account: typeof p.account === "string" ? p.account : null,
+              auth: typeof p.auth === "string" ? p.auth : null,
+              conn: typeof p.conn === "string" ? p.conn : null,
+              input: typeof p.input === "number" ? p.input : 0,
+              country: typeof p.country === "string" ? p.country : null,
+              platform: typeof p.platform === "string" ? p.platform : null,
+              afk: p.afk === true,
+              watchingAd: p.watchingAd === true,
+              captain: p.captain === "red" || p.captain === "blue" ? p.captain : null,
+              roomAdmin: p.roomAdmin === true || p.owner === true,
+              owner: p.owner === true || p.roomAdmin === true,
+              position: plain(p.position),
+              ...(typeof p.botPos === "string" ? { botPos: p.botPos } : {}),
+              ...(typeof p.botLevel === "number" ? { botLevel: p.botLevel } : {}),
+              ...(typeof p.botBrain === "string" ? { botBrain: p.botBrain } : {}),
+            };
+          };
 
           const readState = () => {
             const net =
@@ -553,6 +1081,8 @@ export class ChromiumHost implements RosikBallHost {
             return {
               code: String(room.getRoomCode?.() ?? ""),
               link: typeof link === "string" && link.length > 0 ? link : null,
+              reclaimKey:
+                typeof room.reclaimKey === "string" ? room.reclaimKey : null,
               gameRunning: room.isGameRunning?.() === true,
               players: Array.isArray(list) ? list.map(toPlayer) : [],
               snapshots:
@@ -582,6 +1112,15 @@ export class ChromiumHost implements RosikBallHost {
             }
           };
 
+          const toPlayerOrNull = (player: any): any =>
+            player ? toPlayer(player) : null;
+
+          room.onRoomLink = (link: any, code: any) => {
+            emit("onRoomLink", [
+              typeof link === "string" ? link : "",
+              typeof code === "string" ? code : "",
+            ]);
+          };
           room.onPlayerJoin = (player: any) => {
             emit("onPlayerJoin", [toPlayer(player)]);
             sendState();
@@ -593,35 +1132,189 @@ export class ChromiumHost implements RosikBallHost {
             ]);
             sendState();
           };
+          room.onPlayerKicked = (player: any, reason: any, ban: any, byPlayer: any) => {
+            emit("onPlayerKicked", [
+              toPlayer(player),
+              typeof reason === "string" ? reason : "",
+              ban === true,
+              toPlayerOrNull(byPlayer),
+            ]);
+          };
+          room.onPlayerChat = (player: any, text: any, context: any) => {
+            const ctx = context ?? {};
+            emit("onPlayerChat", [
+              toPlayer(player),
+              typeof text === "string" ? text : "",
+              {
+                scope:
+                  ctx.scope === "team" || ctx.scope === "private"
+                    ? ctx.scope
+                    : "all",
+                to: toPlayerOrNull(ctx.to),
+              },
+            ]);
+          };
           room.onPlayerTeamChange = (player: any, byPlayer: any) => {
             emit("onPlayerTeamChange", [
               toPlayer(player),
-              byPlayer ? toPlayer(byPlayer) : null,
+              toPlayerOrNull(byPlayer),
             ]);
             sendState();
           };
           room.onPlayerAdminChange = (player: any, byPlayer: any) => {
             emit("onPlayerAdminChange", [
               toPlayer(player),
-              byPlayer ? toPlayer(byPlayer) : null,
+              toPlayerOrNull(byPlayer),
             ]);
             sendState();
           };
+          room.onPlayerAfkChange = (player: any, afk: any, by: any) => {
+            emit("onPlayerAfkChange", [
+              toPlayer(player),
+              afk === true,
+              typeof by === "string" ? by : "script",
+            ]);
+            sendState();
+          };
+          room.onTeamsLockChange = (locked: any, byPlayer: any) => {
+            emit("onTeamsLockChange", [locked === true, toPlayerOrNull(byPlayer)]);
+          };
+          room.onLeagueChange = (on: any, byPlayer: any) => {
+            emit("onLeagueChange", [on === true, toPlayerOrNull(byPlayer)]);
+          };
+          room.onLeagueMatchStart = (code: any) => {
+            emit("onLeagueMatchStart", [typeof code === "string" ? code : ""]);
+          };
+          room.onMatchPublished = (code: any, report: any) => {
+            emit("onMatchPublished", [
+              typeof code === "string" ? code : "",
+              plain(report),
+            ]);
+          };
           room.onGameStart = (player: any) => {
-            emit("onGameStart", [player ? toPlayer(player) : null]);
+            emit("onGameStart", [toPlayerOrNull(player)]);
             sendState();
           };
           room.onGameStop = (player: any) => {
-            emit("onGameStop", [player ? toPlayer(player) : null]);
+            emit("onGameStop", [toPlayerOrNull(player)]);
             sendState();
           };
           room.onGamePause = (player: any) => {
-            emit("onGamePause", [player ? toPlayer(player) : null]);
+            emit("onGamePause", [toPlayerOrNull(player)]);
             sendState();
           };
           room.onGameUnpause = (player: any) => {
-            emit("onGameUnpause", [player ? toPlayer(player) : null]);
+            emit("onGameUnpause", [toPlayerOrNull(player)]);
             sendState();
+          };
+          room.onStadiumChange = (name: any, byPlayer: any) => {
+            emit("onStadiumChange", [
+              typeof name === "string" ? name : "",
+              toPlayerOrNull(byPlayer),
+            ]);
+          };
+          room.onKickRateLimitSet = (min: any, rate: any, burst: any, byPlayer: any) => {
+            emit("onKickRateLimitSet", [
+              Number(min) || 0,
+              Number(rate) || 0,
+              Number(burst) || 0,
+              toPlayerOrNull(byPlayer),
+            ]);
+          };
+          room.onTeamGoal = (team: any, scorer: any, assist: any, ownGoal: any, where: any) => {
+            emit("onTeamGoal", [
+              team === "blue" ? "blue" : "red",
+              toPlayerOrNull(scorer),
+              toPlayerOrNull(assist),
+              ownGoal === true,
+              plain(where) ?? {},
+            ]);
+          };
+          room.onPlayerBallKick = (player: any, ball: any) => {
+            emit("onPlayerBallKick", [toPlayer(player), plain(ball)]);
+          };
+          room.onPlayerBallTouch = (player: any, ball: any) => {
+            emit("onPlayerBallTouch", [toPlayer(player), plain(ball)]);
+          };
+          room.onTeamVictory = (result: any) => {
+            const record = result ?? {};
+            emit("onTeamVictory", [
+              {
+                winner:
+                  record.winner === "red" ||
+                  record.winner === "blue" ||
+                  record.winner === "draw"
+                    ? record.winner
+                    : null,
+                red: Number(record.red) || 0,
+                blue: Number(record.blue) || 0,
+              },
+            ]);
+          };
+          room.onPositionsReset = () => {
+            emit("onPositionsReset", []);
+          };
+          room.onGameTick = (tick: any) => {
+            emit("onGameTick", [Number(tick) || 0]);
+          };
+          room.onPlayerEnergyPad = (player: any, info: any) => {
+            const record = info ?? {};
+            emit("onPlayerEnergyPad", [
+              toPlayer(player),
+              {
+                pad: plain(record.pad),
+                amount: Number(record.amount) || 0,
+              },
+            ]);
+          };
+          room.onTimer = (id: any) => {
+            emit("onTimer", [plain(id)]);
+          };
+          room.onBallArea = (ball: any, area: any, inside: any, at: any) => {
+            emit("onBallArea", [
+              plain(ball),
+              plain(area),
+              inside === true,
+              plain(at) ?? {},
+            ]);
+          };
+          room.onPlayerArea = (player: any, area: any, inside: any, at: any) => {
+            emit("onPlayerArea", [
+              toPlayer(player),
+              plain(area),
+              inside === true,
+              plain(at) ?? {},
+            ]);
+          };
+          room.onPlayerButton = (player: any, button: any, down: any, held: any) => {
+            emit("onPlayerButton", [
+              toPlayer(player),
+              typeof button === "string" ? button : "",
+              down === true,
+              Number(held) || 0,
+            ]);
+          };
+          room.onPlayerInput = (player: any, prevInput: any) => {
+            emit("onPlayerInput", [toPlayer(player), plain(prevInput)]);
+          };
+          room.onPlayerActivity = (player: any) => {
+            emit("onPlayerActivity", [toPlayer(player)]);
+            sendState();
+          };
+          room.onPlayerContact = (a: any, b: any, info: any) => {
+            const record = info ?? {};
+            emit("onPlayerContact", [
+              toPlayer(a),
+              toPlayer(b),
+              { speed: Number(record.speed) || 0 },
+            ]);
+          };
+          room.onPlayerSuspensionEnd = (player: any, back: any) => {
+            emit("onPlayerSuspensionEnd", [toPlayer(player), back === true]);
+            sendState();
+          };
+          room.onPlayerWallJump = (player: any) => {
+            emit("onPlayerWallJump", [toPlayer(player)]);
           };
 
           global.__rosikChromiumStateTimer = global.setInterval(
@@ -735,6 +1428,191 @@ export class ChromiumHost implements RosikBallHost {
         operation: method,
         message: result.message,
       });
+      throw new HostOperationError(method, new Error(result.message));
+    }
+    return result.queued;
+  }
+
+  /**
+   * Invokes a synchronous host read and returns its value. Missing methods are
+   * reported as unsupported, mirroring `invoke` for write actions.
+   */
+  public async read(method: string, args: unknown[] = []): Promise<unknown> {
+    this.assertUsable();
+    let result:
+      | { status: "missing" }
+      | { status: "ok"; value: unknown }
+      | { status: "error"; message: string };
+    try {
+      result = await this.page.evaluate(
+        async ({ methodName, methodArgs }) => {
+          const global = window as unknown as Record<string, any>;
+          const room = global.__rosikChromiumRoom;
+          if (!room || typeof room[methodName] !== "function") {
+            return { status: "missing" as const };
+          }
+          try {
+            const value = await room[methodName](...methodArgs);
+            let serialized: unknown;
+            try {
+              serialized = value === undefined ? null : JSON.parse(JSON.stringify(value));
+            } catch {
+              serialized = null;
+            }
+            return { status: "ok" as const, value: serialized };
+          } catch (error) {
+            return {
+              status: "error" as const,
+              message:
+                error instanceof Error
+                  ? error.message.slice(0, 800)
+                  : String(error).slice(0, 800),
+            };
+          }
+        },
+        { methodName: method, methodArgs: args },
+      );
+    } catch (error) {
+      this.fail("room read failed", error);
+      throw new ChromiumRuntimeError(
+        `Chromium could not execute the "${method}" room read.`,
+        { cause: error },
+      );
+    }
+    if (result.status === "missing") {
+      throw new UnsupportedHostOperationError(method);
+    }
+    if (result.status === "error") {
+      throw new HostOperationError(method, new Error(result.message));
+    }
+    return result.value;
+  }
+
+  /** Reads a host method that returns binary bytes without JSON-encoding them. */
+  public async readBinary(method: string, args: unknown[] = []): Promise<Uint8Array> {
+    this.assertUsable();
+    let result:
+      | { status: "missing" }
+      | { status: "ok"; base64: string }
+      | { status: "error"; message: string };
+    try {
+      result = await this.page.evaluate(
+        async ({ methodName, methodArgs }) => {
+          const global = window as unknown as Record<string, any>;
+          const room = global.__rosikChromiumRoom;
+          if (!room || typeof room[methodName] !== "function") {
+            return { status: "missing" as const };
+          }
+          try {
+            const value = await room[methodName](...methodArgs);
+            let bytes: Uint8Array | null = null;
+            if (value instanceof Uint8Array) bytes = value;
+            else if (value instanceof ArrayBuffer) bytes = new Uint8Array(value);
+            else if (ArrayBuffer.isView(value)) {
+              bytes = new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+            }
+            if (!bytes) {
+              return { status: "error" as const, message: "The host did not return binary bytes." };
+            }
+            let binary = "";
+            const chunk = 0x8000;
+            for (let index = 0; index < bytes.length; index += chunk) {
+              binary += String.fromCharCode(...bytes.subarray(index, index + chunk));
+            }
+            return { status: "ok" as const, base64: btoa(binary) };
+          } catch (error) {
+            return {
+              status: "error" as const,
+              message:
+                error instanceof Error
+                  ? error.message.slice(0, 800)
+                  : String(error).slice(0, 800),
+            };
+          }
+        },
+        { methodName: method, methodArgs: args },
+      );
+    } catch (error) {
+      this.fail("room binary read failed", error);
+      throw new ChromiumRuntimeError(
+        `Chromium could not execute the "${method}" room read.`,
+        { cause: error },
+      );
+    }
+    if (result.status === "missing") {
+      throw new UnsupportedHostOperationError(method);
+    }
+    if (result.status === "error") {
+      throw new HostOperationError(method, new Error(result.message));
+    }
+    return new Uint8Array(Buffer.from(result.base64, "base64"));
+  }
+
+  /** Invokes a host method whose first argument is raw binary data. */
+  public async invokeBinary(
+    method: string,
+    args: unknown[],
+    bytes: Uint8Array,
+  ): Promise<boolean> {
+    this.assertUsable();
+    let result:
+      | { supported: false; queued: false }
+      | { supported: true; queued: boolean; ok: true }
+      | { supported: true; queued: false; ok: false; message: string };
+    try {
+      result = await this.page.evaluate(
+        async ({ methodName, methodArgs, base64 }) => {
+          const global = window as unknown as Record<string, any>;
+          const room = global.__rosikChromiumRoom;
+          if (!room || typeof room[methodName] !== "function") {
+            return { supported: false as const, queued: false as const };
+          }
+          try {
+            const binary = atob(base64);
+            const data = new Uint8Array(binary.length);
+            for (let index = 0; index < binary.length; index += 1) {
+              data[index] = binary.charCodeAt(index);
+            }
+            const value = await room[methodName](data, ...methodArgs);
+            try {
+              global.__rosikChromiumSendState?.();
+            } catch {
+              // State refresh is best-effort.
+            }
+            return {
+              supported: true as const,
+              queued: value !== false,
+              ok: true as const,
+            };
+          } catch (error) {
+            return {
+              supported: true as const,
+              queued: false as const,
+              ok: false as const,
+              message:
+                error instanceof Error
+                  ? error.message.slice(0, 800)
+                  : String(error).slice(0, 800),
+            };
+          }
+        },
+        {
+          methodName: method,
+          methodArgs: args,
+          base64: Buffer.from(bytes).toString("base64"),
+        },
+      );
+    } catch (error) {
+      this.fail("room binary invocation failed", error);
+      throw new ChromiumRuntimeError(
+        `Chromium could not execute the "${method}" room action.`,
+        { cause: error },
+      );
+    }
+    if (!result.supported) {
+      throw new UnsupportedHostOperationError(method);
+    }
+    if (!result.ok) {
       throw new HostOperationError(method, new Error(result.message));
     }
     return result.queued;
