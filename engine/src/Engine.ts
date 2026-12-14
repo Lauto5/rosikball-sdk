@@ -1129,7 +1129,7 @@ export class RosikBallEngine {
   public getBallPosition(
     params: RepRoomGetBallPositionParams,
   ): Promise<Vec3 | null> {
-    return this.read((room) => room.getBallPosition(params.ballId ?? null));
+    return this.read((room) => room.getBallPosition(params.ballId ?? undefined));
   }
 
   public getTeamCaptain(

@@ -14,6 +14,7 @@ import {
 } from "../../../src/domain/errors/SdkError";
 import { RosikBall } from "../../../src/sdk/RosikBall";
 import { CollisionFlags, InputFlags } from "../../../src/domain/entities/RoomField";
+import type { Vec3 } from "../../../src/domain/entities/Player";
 import { FakeConnection, FakeProcessManager, PLAYER } from "./fakes";
 
 const instances: RosikBall[] = [];
@@ -339,6 +340,33 @@ describe("RosikBall", () => {
     expect(InputFlags).toEqual({
       up: 1, down: 2, left: 4, right: 8, kick: 16, jump: 32, use: 64,
     });
+  });
+
+  it("resolves getBallPosition by ball id and verifies the returned vector", async () => {
+    const { sdk, connection } = createSdk();
+    const room = await sdk.createRoom({ name: "Room" });
+
+    connection.setResponse("room.getBallPosition", (params) => {
+      const ballId = (params as { ballId?: string | null } | undefined)?.ballId;
+      if (ballId === undefined) return { x: 1, y: 0, z: 2, extraHostProperty: "ignored" };
+      if (ballId === "ball:1") return { x: 3, y: 0.5, z: 4 };
+      if (ballId === "bad") return { id: 3 };
+      return null;
+    });
+
+    const position: Vec3 | null = await room.getBallPosition();
+    const selected: Vec3 | null = await room.getBallPosition("ball:1");
+    expect(position).toEqual({ x: 1, y: 0, z: 2 });
+    expect(selected).toEqual({ x: 3, y: 0.5, z: 4 });
+    await expect(room.getBallPosition("missing")).resolves.toBeNull();
+    await expect(room.getBallPosition("bad")).rejects.toBeInstanceOf(EngineRequestError);
+
+    expect(connection.requests.slice(-4).map((request) => [request.method, request.params])).toEqual([
+      ["room.getBallPosition", undefined],
+      ["room.getBallPosition", { ballId: "ball:1" }],
+      ["room.getBallPosition", { ballId: "missing" }],
+      ["room.getBallPosition", { ballId: "bad" }],
+    ]);
   });
 
   it("reads official room state and applies room settings", async () => {

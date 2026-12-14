@@ -143,7 +143,9 @@ export interface RepEngineOperations {
   getPlayers(): PlayerSnapshot[] | null;
   getPlayer(params: RepRoomGetPlayerParams): Promise<PlayerSnapshot | null>;
   getScores(): Promise<RoomScores | null>;
-  getBallPosition(params: RepRoomGetBallPositionParams): Promise<Vec3 | null>;
+  getBallPosition(
+    params: RepRoomGetBallPositionParams,
+  ): Promise<Vec3 | null>;
   getTeamCaptain(params: RepRoomGetTeamCaptainParams): Promise<string | null>;
   getMap(): Promise<RoomMap | null>;
   getScoreboard(): Promise<unknown>;

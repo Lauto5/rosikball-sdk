@@ -41,6 +41,31 @@ describe.skipIf(!enabled)("Chromium host integration", () => {
       });
       expect(room.getInfo().roomCode.length).toBeGreaterThan(0);
       expect(room.getInfo().roomLink).toMatch(/^https:\/\/rosikball\.com\/\?join=/);
+      expect(room.getInfo().gameRunning).toBe(false);
+
+      const position = await room.getBallPosition();
+      expect(position).toMatchObject({
+        x: expect.any(Number),
+        y: expect.any(Number),
+        z: expect.any(Number),
+      });
+      const balls = await room.getBalls();
+      expect(balls.length).toBeGreaterThan(0);
+      const firstBall = balls[0];
+      if (!firstBall) throw new Error("The official host did not expose a ball.");
+      await expect(room.getBallPosition(firstBall.id)).resolves.toMatchObject({
+        x: expect.any(Number),
+        y: expect.any(Number),
+        z: expect.any(Number),
+      });
+      await expect(room.getBallPosition("missing-ball-id")).resolves.toBeNull();
+
+      let joinedPlayerId: string | null = null;
+      const unsubscribeJoin = room.onEvent((event) => {
+        if (event.event !== "room.playerJoin") return;
+        const data = event.data as { id?: unknown };
+        if (typeof data.id === "string") joinedPlayerId = data.id;
+      });
 
       clientBrowser = await chromium.launch({ executablePath, headless: true });
       const clientPage = await clientBrowser.newPage();
@@ -93,6 +118,12 @@ describe.skipIf(!enabled)("Chromium host integration", () => {
         await sleep(250);
       }
       expect(engine.getPlayers()?.length ?? 0).toBeGreaterThan(0);
+      unsubscribeJoin();
+      expect(joinedPlayerId).not.toBeNull();
+      if (!joinedPlayerId) throw new Error("The room did not emit playerJoin.");
+      await expect(room.getPlayer(joinedPlayerId)).resolves.toMatchObject({
+        id: joinedPlayerId,
+      });
 
       await expect(
         room.executeAction({

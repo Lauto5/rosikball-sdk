@@ -22,6 +22,29 @@ function legacyRoom(
 }
 
 describe("LegacyHostRoomPort", () => {
+  it("reads a vector with or without a ball id", async () => {
+    const getBallPosition = vi.fn((ballId?: string) =>
+      ballId === undefined
+        ? { x: 1, y: 2, z: 3 }
+        : ballId === "ball:1"
+          ? { x: 1, y: 0.5, z: 2 }
+          : null,
+    );
+    const port = new LegacyHostRoomPort(
+      legacyRoom({ getBallPosition }),
+      async () => undefined,
+    );
+
+    await expect(port.getBallPosition()).resolves.toEqual({ x: 1, y: 2, z: 3 });
+    await expect(port.getBallPosition("ball:1")).resolves.toEqual({
+      x: 1,
+      y: 0.5,
+      z: 2,
+    });
+    await expect(port.getBallPosition("missing")).resolves.toBeNull();
+    expect(getBallPosition.mock.calls).toEqual([[], ["ball:1"], ["missing"]]);
+  });
+
   it("reports a closed room instead of an unsupported operation", async () => {
     const port = new LegacyHostRoomPort(legacyRoom(), async () => undefined);
     await port.close();

@@ -339,8 +339,16 @@ export class Room {
     return this.parse(await this.request("room.getScores"), parseScores);
   }
 
-  public async getBallPosition(): Promise<Vec3 | null> {
-    return this.parse(await this.request("room.getBallPosition"), parseVec3);
+  public async getBallPosition(): Promise<Vec3 | null>;
+  public async getBallPosition(ballId: string | null): Promise<Vec3 | null>;
+  public async getBallPosition(
+    ballId?: string | null,
+  ): Promise<Vec3 | null> {
+    const value = await this.request(
+      "room.getBallPosition",
+      ballId === undefined ? undefined : { ballId },
+    );
+    return this.parse(value, parseVec3);
   }
 
   public async getTeamCaptain(team: "red" | "blue"): Promise<string | null> {

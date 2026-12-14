@@ -474,8 +474,14 @@ export class LegacyHostRoomPort implements HostRoomPort {
     return readScores(await this.callRead("getScores", []));
   }
 
-  public async getBallPosition(ballId?: string | null): Promise<Vec3 | null> {
-    return readVec3(await this.callRead("getBallPosition", ballId == null ? [] : [ballId]));
+  public async getBallPosition(
+    ballId?: string | null,
+  ): Promise<Vec3 | null> {
+    const value = await this.callRead(
+      "getBallPosition",
+      ballId == null ? [] : [ballId],
+    );
+    return readVec3(value);
   }
 
   public async getTeamCaptain(team: "red" | "blue"): Promise<string | null> {

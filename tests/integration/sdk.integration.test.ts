@@ -56,6 +56,31 @@ describe.skipIf(!RUN_INTEGRATION)("public SDK integration", () => {
         const players = await room.getPlayers();
         expect(players).toEqual([]);
 
+        const position = await room.getBallPosition();
+        expect(position).toMatchObject({
+          x: expect.any(Number),
+          y: expect.any(Number),
+          z: expect.any(Number),
+        });
+        const balls = await room.getBalls();
+        expect(balls.length).toBeGreaterThan(0);
+        const firstBall = balls[0];
+        if (!firstBall) throw new Error("The official host did not expose a ball.");
+        await expect(room.getBallPosition(firstBall.id)).resolves.toMatchObject({
+          x: expect.any(Number),
+          y: expect.any(Number),
+          z: expect.any(Number),
+        });
+        await expect(room.getBallPosition("missing-ball-id")).resolves.toBeNull();
+
+        const gameEvents: string[] = [];
+        const unsubscribeGameStart = room.on("gameStart", () => {
+          gameEvents.push("gameStart");
+        });
+        const unsubscribeGameStop = room.on("gameStop", () => {
+          gameEvents.push("gameStop");
+        });
+
         await expect(
           room.sendAnnouncement("SDK integration announcement", null, { type: "info", bold: true }),
         ).resolves.toBe(true);
@@ -63,7 +88,18 @@ describe.skipIf(!RUN_INTEGRATION)("public SDK integration", () => {
         await expect(room.setTimeLimit(5)).resolves.toBe(true);
         await expect(room.setScoreLimit(3)).resolves.toBe(true);
         await expect(room.startGame()).resolves.toBe(true);
+        await expect(room.getScores()).resolves.not.toBeNull();
         await expect(room.stopGame()).resolves.toBe(true);
+        expect(
+          await waitFor(
+            () =>
+              gameEvents.includes("gameStart") &&
+              gameEvents.includes("gameStop"),
+            10_000,
+          ),
+        ).toBe(true);
+        unsubscribeGameStart();
+        unsubscribeGameStop();
         await expect(room.setPlayerTeam("missing-player", "red")).rejects.toBeInstanceOf(
           PlayerNotFoundError,
         );

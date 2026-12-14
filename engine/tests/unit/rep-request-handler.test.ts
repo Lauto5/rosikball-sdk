@@ -470,6 +470,41 @@ describe("RepRequestHandler", () => {
     });
   });
 
+  it("forwards the optional ball id to room.getBallPosition", async () => {
+    const getBallPosition = vi.fn(async (params: { ballId?: string | null }) =>
+      params.ballId == null ? { x: 1, y: 0, z: 2 } : null,
+    );
+    const handler = new RepRequestHandler(operations({ getBallPosition }));
+
+    await expect(handler.handle(request("room.getBallPosition"))).resolves.toMatchObject({
+      ok: true,
+      result: { x: 1, y: 0, z: 2 },
+    });
+    await expect(
+      handler.handle(request("room.getBallPosition", { ballId: "ball:1" })),
+    ).resolves.toMatchObject({ ok: true, result: null });
+    await expect(
+      handler.handle(request("room.getBallPosition", { ballId: null })),
+    ).resolves.toMatchObject({ ok: true, result: { x: 1, y: 0, z: 2 } });
+
+    expect(getBallPosition.mock.calls).toEqual([
+      [{}],
+      [{ ballId: "ball:1" }],
+      [{ ballId: null }],
+    ]);
+  });
+
+  it("rejects malformed room.getBallPosition params", async () => {
+    const getBallPosition = vi.fn(async () => null);
+    const handler = new RepRequestHandler(operations({ getBallPosition }));
+
+    for (const params of [{ ballId: "" }, { ballId: 3 }, { ballId: "x".repeat(129) }, { extra: true }]) {
+      const response = await handler.handle(request("room.getBallPosition", params));
+      expect(response).toMatchObject({ ok: false, error: { code: "INVALID_PARAMS" } });
+    }
+    expect(getBallPosition).not.toHaveBeenCalled();
+  });
+
   it("applies official room settings and sounds", async () => {
     const playSound = vi.fn(async () => ({ queued: true }));
     const setRoomName = vi.fn(async () => ({ queued: true }));
