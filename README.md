@@ -10,12 +10,13 @@ RosikBall SDK wraps the official RosikBall host behind a typed JavaScript API. I
 ## What it does
 
 - Create and manage one RosikBall room per `RosikBall` instance.
-- Query room information and player snapshots.
-- Subscribe to typed player and match events.
-- Send announcements and host chat messages.
-- Change teams and admin permissions; kick, ban and clear bans.
-- Start, stop, pause and resume matches.
-- Configure time and score limits.
+- Query room information, scores, players and full player snapshots.
+- Subscribe to the complete official typed event surface.
+- Send announcements and host chat messages; play official sounds.
+- Change teams, admin permissions, captains, badges, AFK, suspensions and energy; kick, ban and clear bans.
+- Start, stop, pause and resume matches; configure time/score limits, fields, maps and stadiums.
+- Manage balls, timers, HUD, areas, barriers, markers, lighting, bots and replays.
+- Use independent League and Player Profile HTTP clients.
 - Run from either Node.js or Bun (the Engine itself runs under Node.js).
 
 ## Quick example
@@ -184,7 +185,8 @@ See [Contributing](docs/contributing.md) before opening changes. Do not commit g
 - Room action promises report whether an action was queued, not whether its effect has already appeared in the room.
 - The Engine package is not yet independently distributable through npm.
 - Windows/macOS/container deployment and long-running production stability still need broader validation.
-- No multi-room orchestration, persistence, matchmaking, replay, stadium editor or automatic reconnection is provided.
+- No multi-room orchestration, persistence, matchmaking, stadium editor or automatic reconnection is provided. Replay transfer and scripted-map management are supported.
+- High-frequency events are best-effort; slow clients drop events after a 1 MiB queue instead of blocking the host.
 
 ## Security and legal notes
 

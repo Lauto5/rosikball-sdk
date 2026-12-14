@@ -6,15 +6,22 @@ Welcome to the RosikBall SDK documentation.
 
 1. [Getting started](getting-started.md) — requirements, installation from source/workspace and first room.
 2. [Public API reference](sdk/public-api.md) — `RosikBall`, `Room`, configuration, methods, events and errors.
-3. [Room control guide](guides/room-control.md) — player administration, announcements, chat and match controls.
-4. [Events and lifecycle](guides/events-and-lifecycle.md) — subscriptions, snapshots, cleanup and failure handling.
-5. [Chromium runtime](runtime/chromium.md) — browser setup, environment variables, diagnostics and resource trade-offs.
+3. [Players](sdk/players.md) — reads, administration, bans, badges, AFK, energy and teams.
+4. [Events](sdk/events.md) — event payloads, subscriptions, high-frequency delivery and backpressure.
+5. [Game control](sdk/game-control.md) — lifecycle, match controls, room settings, chat and sound.
+6. [Field and physics](sdk/field-and-physics.md) — discs, balls, maps, stadiums, objects and looks.
+7. [Bots](sdk/bots.md), [timers and HUD](sdk/timers-and-hud.md) and [lighting](sdk/lighting.md).
+8. [Replays](sdk/replays.md) and [League/Player HTTP integrations](sdk/league.md).
+9. [Room control guide](guides/room-control.md) — player administration, announcements, chat and match controls.
+10. [Events and lifecycle](guides/events-and-lifecycle.md) — subscriptions, snapshots, cleanup and failure handling.
 
 ## For contributors
 
-- [Architecture overview](architecture/overview.md) — process boundaries and Clean/Hexagonal Architecture.
+- [Dependency rules](architecture/dependency-rules.md) — layer boundaries and enforcement.
+- [Extending the API](architecture/api-extension.md) — end-to-end checklist for new capabilities.
 - [REP protocol](rep/protocol.md) — internal SDK ↔ Engine communication contract.
-- [Contributing guide](contributing.md) — development workflow and quality requirements.
+- [API parity coverage](api-parity/coverage-matrix.md) — capability-by-capability implementation status.
+- [Unsupported capabilities](api-parity/unsupported-capabilities.md) — explicit runtime and host limitations.
 
 ## Research and implementation notes
 

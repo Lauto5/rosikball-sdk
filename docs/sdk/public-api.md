@@ -7,7 +7,7 @@ The public `rosikball-sdk` API lets a Node.js or Bun application create and cont
 - Consumer runtime: Node.js `>= 20.19.0` or Bun.
 - The Engine child process always requires a real Node.js `>= 20.19.0`; Bun is rejected as the Engine runtime.
 - Network access to `https://rosikball.com` for the official host bootstrap, assets and signaling.
-- The package must be able to locate `@rosikball/engine` in the current workspace/install.
+- The package and the Engine are separate packages. The SDK locates `@rosikball/engine` through `enginePath`, an installed dependency or the workspace `engine/` directory. Official npm publication remains a separate decision.
 
 ## Quick start
 
@@ -80,26 +80,11 @@ IDLE -> STARTING -> READY -> RUNNING -> STOPPING -> STOPPED
 ```ts
 export class Room {
   readonly link: string;
+
   getInfo(): Promise<RoomInfo>;
+  isGameRunning(): Promise<boolean>;
   getPlayers(): Promise<Player[]>;
-
-  sendAnnouncement(
-    message: string,
-    targetId?: string | null,
-    options?: AnnouncementOptions,
-  ): Promise<boolean>;
-  sendChat(message: string, targetId?: string | null): Promise<boolean>;
-
-  setPlayerTeam(playerId: string, team: PlayerTeam): Promise<boolean>;
-  setPlayerAdmin(playerId: string, admin: boolean): Promise<boolean>;
-  kickPlayer(playerId: string, reason?: string, ban?: boolean): Promise<boolean>;
-  clearBan(playerId: string): Promise<boolean>;
-
-  startGame(): Promise<boolean>;
-  stopGame(): Promise<boolean>;
-  pauseGame(paused?: boolean, by?: string): Promise<boolean>;
-  setTimeLimit(minutes: number): Promise<boolean>;
-  setScoreLimit(goals: number): Promise<boolean>;
+  getPlayer(id: string): Promise<Player | null>;
 
   close(): Promise<void>;
   on<K extends keyof RoomEvents>(event: K, listener: (payload: RoomEvents[K]) => void): () => void;
@@ -107,69 +92,54 @@ export class Room {
 }
 ```
 
+The complete public surface is grouped by topic:
+
+- [Players](./players.md): reads, administration, bans, badges, suspensions,
+  energy, AFK, captains and team state.
+- [Events](./events.md): every official event, payload shape and delivery
+  guarantees.
+- [Game control](./game-control.md): lifecycle, creation config, game and room
+  settings, scores, chat, sounds and errors.
+- [Field and physics](./field-and-physics.md): discs, balls, maps, stadiums,
+  objects, goals, looks, scoreboards and energy rules.
+- [Bots](./bots.md), [timers and HUD](./timers-and-hud.md) and
+  [lighting](./lighting.md).
+- [Replays](./replays.md): binary replay transfer and scripted map status.
+- [League](./league.md): independent League and Player Profile HTTP clients.
+
 ### Operation result semantics
 
-Official RosikBall actions are queued and applied on the next game tick. A resolved `true` means **the official host accepted and queued the action**, not that it has already been applied. A resolved `false` means the host declined the action or there was no transition to make (for example pausing an already paused match or pausing when no game is running).
+Official RosikBall actions are queued and applied on the next game tick. A
+resolved `true` means **the official host accepted and queued the action**, not
+that it has already been applied. A resolved `false` means the host declined the
+action or there was no transition to make.
 
-Player operations (`setPlayerTeam`, `setPlayerAdmin`, `kickPlayer`) and targeted messages check the current room player list first. A missing player rejects with `PlayerNotFoundError`; it is never reported as success. Query `getPlayers()` or listen to events for fresh state after an action.
-
-### Room control methods
-
-| Method | Parameters | Result / behavior |
-| --- | --- | --- |
-| `sendAnnouncement` | `message` max 1000 chars; optional target id; optional `{ color?, bold?, type?, line? }`. `type` is `info`, `success`, `warning` or `error`. | System chat line to everyone (`targetId` omitted/null) or one player. |
-| `sendChat` | `message` max 1000 chars; optional target id. | Host chat line to everyone or one player. |
-| `setPlayerTeam` | Player id; `'red' \| 'blue' \| 'spec'`. | Official team values are strings, not HaxBall numeric ids. |
-| `setPlayerAdmin` | Player id; boolean. | Grants or removes room admin. |
-| `kickPlayer` | Player id; optional reason (max 100 chars); optional ban boolean (default `false`). | Kicks, or kicks and bans when `ban` is true. |
-| `clearBan` | Player id. | Clears a stored ban. The player does not need to be connected. |
-| `startGame` | None. | Starts the match. The official host implements this as **start/restart**, so calling it during a match restarts it. |
-| `stopGame` | None. | Stops the current match. |
-| `pauseGame` | Optional `paused` boolean (default `true`); optional `by` label (max 20 chars). | Pauses or resumes. Returns `false` when the state already matches or no game is running. |
-| `setTimeLimit` | Integer minutes, `0–99` (`0` = no limit). | Match time limit. |
-| `setScoreLimit` | Integer goals, `0–99` (`0` = no limit). | Match score limit. |
-
-`AnnouncementOptions`:
-
-```ts
-interface AnnouncementOptions {
-  color?: string;                    // max 32 chars, e.g. "#ffd166"
-  bold?: boolean;
-  type?: "info" | "success" | "warning" | "error";
-  line?: boolean;                    // false = popup only
-}
-```
-
-### Verified host capability matrix
-
-| Capability | Official host | Real method | Stage 5 |
-| --- | --- | --- | --- |
-| Announcements | Yes | `sendAnnouncement(text, toId, style)` | Implemented |
-| Host chat | Yes | `sendChat(text, toId)` | Implemented |
-| Team change | Yes | `setPlayerTeam(id, team)` | Implemented |
-| Admin permissions | Yes | `setPlayerAdmin(id, on)` | Implemented |
-| Kick / ban | Yes | `kickPlayer(id, reason, ban)` | Implemented |
-| Clear banned player | Yes | `clearBan(id)` / `clearBans()` | Single-player `clearBan` implemented; `clearBans` deferred |
-| Start game | Yes | `startGame()` | Implemented |
-| Stop game | Yes | `stopGame()` | Implemented |
-| Pause / resume | Yes | `pauseGame(on, by)` | Implemented |
-| Time/score limits | Yes | `setTimeLimit(minutes)`, `setScoreLimit(goals)` | Implemented |
-| Room name/password/visibility/max players | Yes | `setRoomName`, `setPassword`, `setPublic`, `setMaxPlayers` | Verified but intentionally deferred |
-| Field/map/custom stadium | Yes | `setField`, `setMap`, `setCustomStadium` | Verified but intentionally deferred |
-| Captains, AFK, mute, badges, suspensions, bots, sounds | Yes | Official methods exist | Out of scope for this stage |
-
-Unsupported methods are not exposed. If a future host removes one of the operations above, the Engine rejects it with `UNSUPPORTED_OPERATION` instead of simulating success.
+Player-targeted operations check the current room player list first. A missing
+player rejects with `PlayerNotFoundError`; it is never reported as success.
+Query `getPlayers()` or listen to events for fresh state after an action.
 
 ### `RoomConfig`
 
 | Field | Rules |
 | --- | --- |
-| `name` | Required, non-empty, max 32 characters. |
-| `maxPlayers` | Optional integer, 2–64. |
-| `password` | Optional, max 32 characters. |
+| `roomName` / deprecated `name` | Required, non-empty, trimmed, max 32 characters. |
+| `maxPlayers` | Optional integer, 2–24. |
+| `password` | Optional string without NUL characters, max 64 characters. Never logged. |
 | `public` | Optional boolean. |
+| `field` | Optional official field identifier. |
+| `map` | Optional custom map value. |
+| `timeLimit` | Optional non-negative number. |
+| `scoreLimit` | Optional non-negative integer. |
+| `teamsLock` | Optional boolean. |
+| `discord` | Optional valid Discord invite. |
+| `platforms` | Optional `all`, `web` or `app`. |
+| `league` | Optional boolean. |
+| `admins` | Optional non-empty player ids. |
+| `playerName` | Optional host player name, max 32 characters. |
+| `noPlayer` | Optional boolean; create without a host player. |
 
-These are the options verified against the official host. The SDK does not simulate unsupported settings.
+Invalid configuration rejects with `InvalidRoomConfigError` before the Engine
+starts. The SDK does not silently ignore unknown or unsupported settings.
 
 ### `RoomInfo`
 
@@ -188,30 +158,63 @@ interface RoomInfo {
 interface Player {
   id: string;
   name: string;
-  team: string;
+  team: "red" | "blue" | "spec" | string;
   admin: boolean;
   owner: boolean;
   bot: boolean;
   verified: boolean;
+  avatar: string | null;
+  color: string | null;
+  look: PlayerLook | null;
+  card: CardLine[] | null;
+  badges: PlayerBadge[] | null;
+  suspended: number | null;
+  account: string | null;
+  auth: string | null;
+  conn: string | null;
+  input: number;
+  country: string | null;
+  platform: string | null;
+  afk: boolean;
+  watchingAd: boolean;
+  captain: boolean | null;
+  roomAdmin: boolean;
+  position: { x: number; y: number } | null;
 }
 ```
 
-Players and room info are serializable snapshots; live host objects are never exposed.
+Players and other results are serializable snapshots; live host objects are
+never exposed. `auth` and `conn` are sensitive opaque identifiers and must not
+be logged.
 
 ### Events
 
-| Event | Payload |
-| --- | --- |
-| `playerJoin` | `Player` |
-| `playerLeave` | `{ player: Player; reason?: string }` |
-| `playerTeamChange` | `{ player: Player; byPlayer: Player \| null }` |
-| `playerAdminChange` | `{ player: Player; byPlayer: Player \| null }` |
-| `gameStart` | `{ player: Player \| null }` |
-| `gameStop` | `{ player: Player \| null }` |
-| `gamePause` | `{ player: Player \| null }` |
-| `gameUnpause` | `{ player: Player \| null }` |
+Subscribe with `room.on(event, listener)`; it returns an unsubscribe function.
+All official events are documented in [events.md](./events.md), including
+high-frequency delivery and backpressure behavior.
 
-`on()` returns an unsubscribe function. `off()` removes a listener. Listener exceptions are isolated: one listener cannot stop delivery to the others, and closing the room removes every listener.
+## HTTP integrations
+
+The official League and Player Profile HTTP APIs are exposed as independent
+clients. They do not start the Engine, use REP or require authentication.
+
+```ts
+import { RosikBallLeagueClient, RosikBallPlayerClient } from "rosikball-sdk";
+
+const league = new RosikBallLeagueClient();
+const match = await league.getMatch("K7MX2PQR");
+const recent = await league.getMatches({ room: "AB12C", limit: 20 });
+const live = await league.getLive("AB12C");
+
+const players = new RosikBallPlayerClient();
+const profile = await players.getProfile("Ana");
+const results = await players.search("ana");
+```
+
+Both clients accept `{ baseUrl?, timeoutMs?, fetch? }` and per-call
+`{ timeoutMs?, signal? }`. Responses are validated before being returned;
+timeouts, aborts, non-2xx responses, API error envelopes and malformed payloads
+throw `RosikBallHttpError` with `status`, `apiCode` and `url`.
 
 ## Errors
 
@@ -230,6 +233,7 @@ All public errors extend `RosikBallError` and expose a stable `code`:
 | `UnsupportedOperationError` | `UNSUPPORTED_OPERATION` | The running host does not expose the requested operation. |
 | `InvalidRoomConfigError` | `INVALID_ROOM_CONFIG` | Configuration rejected locally or by the host. |
 | `SdkStateError` | `SDK_STATE` | Invalid lifecycle operation, such as a second room or use after close. |
+| `RosikBallHttpError` | `HTTP_REQUEST` | HTTP integration failure. Exposes `status`, `apiCode` and `url`. |
 
 Internal stack traces and REP frames are not forwarded to consumers.
 
@@ -250,11 +254,31 @@ The token only travels over IPC and the authenticated WebSocket handshake. It is
 
 ## Tested compatibility
 
-- Real end-to-end room creation, queries, announcements, chat, time/score limits, start/stop, missing-player errors, event subscription and process cleanup from the public SDK.
-- Consumer under Bun with a Node.js Engine child.
-- Consumer under Node.js with the built ESM/CJS package.
-- Unit tests cover lifecycle, concurrency, errors, events, locator/launcher, process manager, bootstrap validation, timeouts and forced termination.
+- Real Chromium end-to-end room creation, `getInfo`/`isGameRunning`, player
+  reads, announcements, chat, time/score limits, start/stop, missing-player
+  errors, event subscription and process cleanup from the public SDK.
+- Consumer examples under Node.js and Bun, using both ESM and CJS entry points.
+- An external consumer installed from `npm pack` verified the ESM and CJS
+  package exports.
+- Unit tests cover lifecycle, concurrency, errors, events, locator/launcher,
+  process manager, bootstrap validation, timeouts and forced termination.
+
+Run `bun run test:consumer` for the package export checks. The live suite is:
+
+```bash
+NODE_OPTIONS="--require /tmp/polyfill.cjs" \
+RUN_SDK_INTEGRATION=1 \
+ROSIKBALL_CHROMIUM_EXECUTABLE=/path/to/chrome \
+bunx vitest run tests/integration/sdk.integration.test.ts
+```
 
 ## Packaging decision (pending)
 
-The Engine currently lives in the repository as the `@rosikball/engine` workspace package. Publishing the SDK to npm still requires a deliberate decision: ship the Engine as an independent npm package or include a prepared artifact. Official RosikBall files are never redistributed; the Engine downloads them at runtime. Legal/ToS review remains required before any npm publication.
+The Engine currently lives in the repository as the `@rosikball/engine`
+workspace package. Publishing the SDK to npm still requires a deliberate
+decision: ship the Engine as an independent npm package or include a prepared
+artifact. Official RosikBall files are never redistributed; the Engine
+downloads them at runtime. Legal/ToS review remains required before any npm
+publication. Local `npm pack` and external-consumer import checks pass with the
+SDK alone; a live installed consumer also needs the Engine package and a
+Chromium executable.

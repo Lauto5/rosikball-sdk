@@ -1,6 +1,8 @@
 # REP — RosikBall Engine Protocol v1
 
-REP is the versioned JSON protocol used by external consumers to talk to the RosikBall Engine over a local WebSocket. It exposes only verified lifecycle, query, room control and event operations; it never forwards arbitrary host methods.
+REP is the versioned control protocol used by the SDK to talk to the Engine over
+a loopback WebSocket. It exposes lifecycle, query, room-control, event and framed
+binary-transfer operations; it never forwards arbitrary host methods.
 
 ```text
 Consumer Application
@@ -33,11 +35,17 @@ Every message includes:
 | `version` | `1` |
 | `type` | `"AUTH"`, `"AUTH_RESULT"`, `"REQUEST"`, `"RESPONSE"` or `"EVENT"` |
 
+A different protocol name or version is rejected with `INVALID_MESSAGE` /
+`UNSUPPORTED_VERSION`. REP v1 is fixed; breaking changes require a new version
+and compatibility tests.
+
 ## Authentication
 
-The server binds exclusively to `127.0.0.1` on a dynamic port and generates a fresh 256-bit token per server instance. The token is returned out-of-band by `engine.startRepServer()` (it is never logged).
+The server binds exclusively to `127.0.0.1` on a dynamic port and generates a
+fresh 256-bit token per server instance. The token is returned out-of-band by
+`engine.startRepServer()` and is never logged.
 
-Transport-level WebSocket mechanisms are not used for authentication. Instead the **first application message** on every connection must be:
+The first application message on every connection must be:
 
 ```json
 {
@@ -48,20 +56,10 @@ Transport-level WebSocket mechanisms are not used for authentication. Instead th
 }
 ```
 
-The server replies:
-
-```json
-{
-  "protocol": "REP",
-  "version": 1,
-  "type": "AUTH_RESULT",
-  "ok": true
-}
-```
-
-On failure it replies with `ok: false` and an `error`, then closes with code `1008`. Connections that do not authenticate within the handshake timeout (5 s) are closed. Tokens are compared by SHA-256 hash using `crypto.timingSafeEqual`; the raw token is not retained by the server.
-
-This choice keeps the token out of the URL, subprotocol headers and logs, and works with any WebSocket client.
+The server replies with `AUTH_RESULT` and `ok: true`, or `ok: false` plus an
+error and closes with code `1008`. Authentication must complete within 5 s.
+Tokens are compared by SHA-256 hash using `crypto.timingSafeEqual`; the raw
+token is not retained.
 
 ## Requests and responses
 
@@ -100,107 +98,199 @@ Error response:
   "type": "RESPONSE",
   "id": "0b6f...",
   "ok": false,
-  "error": {
-    "code": "ROOM_NOT_FOUND",
-    "message": "There is no active room."
-  }
+  "error": { "code": "ROOM_NOT_FOUND", "message": "There is no active room." }
 }
 ```
 
-`id` is chosen by the client and must be a non-empty string (max 128 characters). Responses may arrive out of order; the client correlates them by `id`.
+`id` is chosen by the client, non-empty and max 128 characters. Responses may
+arrive out of order and are correlated by `id`. Unknown methods return
+`METHOD_NOT_FOUND`; unknown fields and invalid values return `INVALID_PARAMS`.
 
-## Methods
+## Lifecycle methods
 
-| Method | Result |
-| --- | --- |
-| `engine.ping` | `{ "pong": true, "timestamp": <ms> }` |
-| `engine.getStatus` | `{ state, roomCreated, connected }` |
-| `room.create` | `{ roomCode, roomLink, gameRunning, playerCount }` for the new room |
-| `room.getInfo` | `{ roomCode, roomLink, gameRunning, playerCount }` |
-| `room.getPlayers` | `PlayerSnapshot[]` |
-| `room.close` | `{ "closed": boolean }`; idempotent, `false` when no room exists |
-| `room.sendAnnouncement` | `{ "queued": boolean }` |
-| `room.sendChat` | `{ "queued": boolean }` |
-| `room.setPlayerTeam` | `{ "queued": boolean }` |
-| `room.setPlayerAdmin` | `{ "queued": boolean }` |
-| `room.kickPlayer` | `{ "queued": boolean }` |
-| `room.clearBan` | `{ "queued": boolean }` |
-| `room.startGame` | `{ "queued": boolean }` |
-| `room.stopGame` | `{ "queued": boolean }` |
-| `room.pauseGame` | `{ "queued": boolean }` |
-| `room.setTimeLimit` | `{ "queued": boolean }` |
-| `room.setScoreLimit` | `{ "queued": boolean }` |
+| Method | Params | Result |
+| --- | --- | --- |
+| `engine.ping` | none | `{ pong: true, timestamp: number }` |
+| `engine.getStatus` | none | `{ state, roomCreated, connected, runtime, runtimeHealth }` |
+| `room.create` | `RoomConfig` | `{ roomCode, roomLink, gameRunning, playerCount }` |
+| `room.getInfo` | none | `{ roomCode, roomLink, gameRunning, playerCount }` |
+| `room.close` | none | `{ closed: boolean }`; idempotent |
 
-`engine.getStatus.state` is one of `STOPPED`, `STARTING`, `READY`, `RUNNING`, `STOPPING`. `connected` means the official room has published a join link.
+`state` is `STOPPED`, `STARTING`, `READY`, `RUNNING` or `STOPPING`. `connected`
+means the official room has published a join link. A second `room.create`
+returns `ROOM_ALREADY_EXISTS`. Querying without a room returns `ROOM_NOT_FOUND`.
 
 ### `room.create`
-
-Creates the single room owned by the engine. Only the configuration verified against the official host is accepted:
 
 ```json
 {
   "roomName": "My room",
   "maxPlayers": 16,
   "password": "optional",
-  "public": false
+  "public": false,
+  "field": "futsal",
+  "map": { "name": "Custom" },
+  "timeLimit": 5,
+  "scoreLimit": 3,
+  "teamsLock": false,
+  "discord": "discord.gg/abc123",
+  "platforms": "all",
+  "league": false,
+  "admins": ["p1"],
+  "playerName": "Host",
+  "noPlayer": false
 }
 ```
 
-| Field | Rules |
-| --- | --- |
-| `roomName` | Required non-empty string, max 32 characters (trimmed). |
-| `maxPlayers` | Optional integer from 2 to 64. The engine clamps against the official lobby limit. |
-| `password` | Optional string, max 32 characters. |
-| `public` | Optional boolean. |
+`roomName` is required, max 32 chars. `maxPlayers` is 2–24. `password` is max 64
+chars without NUL. `platforms` is `all`, `web` or `app`. Other fields follow the
+official host rules. Invalid fields reject with `INVALID_PARAMS`.
 
-Unknown fields are rejected with `INVALID_PARAMS`. A second creation returns `ROOM_ALREADY_EXISTS`. The returned `roomLink` can be `null` until the official host publishes it; the public SDK waits for the link before returning its `Room` handle.
+## Read methods
 
-`PlayerSnapshot` is a plain serializable copy; live host objects are never exposed:
+| Method | Params | Result |
+| --- | --- | --- |
+| `room.getPlayers` | none | `PlayerSnapshot[]` |
+| `room.getPlayer` | `{ playerId }` | `PlayerSnapshot \| null` |
+| `room.getPlayerBadges` | `{ playerId }` | `PlayerBadge[] \| null` |
+| `room.getSuspensions` | none | `Suspension[]` |
+| `room.getAfkSeconds` | none | `number \| null` |
+| `room.getPlayerEnergy` | `{ playerId }` | `number \| null` |
+| `room.getKickRateLimit` | none | `{ min, rate, burst } \| null` |
+| `room.getDiscCount` | none | `number` |
+| `room.getDiscProperties` | `{ index }` | `DiscSnapshot \| null` |
+| `room.getBalls` | none | `BallSnapshot[]` |
+| `room.getBallProperties` | `{ ballId? }` | `BallSnapshot \| null` |
+| `room.getPlayerDiscProperties` | `{ playerId }` | `DiscSnapshot \| null` |
+| `room.getTimers` | none | `GameTimerSnapshot[]` |
+| `room.getHud` | none | `HudSnapshot[]` |
+| `room.getAreas` | none | `RoomArea[]` |
+| `room.getPoints` | none | `NamedPoint[]` |
+| `room.isInArea` | `{ area, point }` | `boolean` |
+| `room.getBarriers` | none | `RoomBarrier[]` |
+| `room.getMarkers` | none | `RoomMarker[]` |
+| `room.getPlayerEffects` | `{ playerId }` | `PlayerEffect[]` |
+| `room.getLights` | none | `LightSnapshot[]` |
+| `room.getGlobalLight` | none | `GlobalLightSnapshot \| null` |
+| `room.getBotHints` | none | `BotHints \| null` |
+| `room.getMapScript` | none | `MapScriptStatus \| null` |
+| `room.getGoals` | none | `RoomGoal[]` |
+| `room.getZones` | none | `RoomZone[]` |
+| `room.getObjects` | none | `RoomObjects` |
+| `room.getPlayerLook` | `{ playerId }` | `PlayerLook \| null` |
+| `room.getTeamLook` | `{ team }` | `PlayerLook \| null` |
+| `room.getThreeMen` | none | `boolean \| null` |
+| `room.getKickoffTouch` | none | `number \| boolean \| null` |
+| `room.getNoWaller` | none | `boolean \| null` |
+| `room.getEnergyRules` | none | `EnergyRules \| null` |
+| `room.getScores` | none | `Scores \| null` |
+| `room.getBallPosition` | none | `Vec3 \| null` |
+| `room.getTeamCaptain` | `{ team }` | `string \| null` |
+| `room.getMap` | none | `RoomMap \| null` |
+| `room.getScoreboard` | none | `Scoreboard \| null` |
+| `room.getPlatforms` | none | `PlatformRule \| null` |
+| `room.getLeague` | none | `LeagueState \| null` |
+| `room.getReclaimKey` | none | `string \| null`; sensitive, never logged |
+
+`PlayerSnapshot` is a plain serializable copy; live host objects are never
+exposed:
 
 ```ts
 interface PlayerSnapshot {
-  id: string;       // official ids are strings
+  id: string;
   name: string;
-  team: string;     // "red" | "blue" | "spec" | ...
+  team: string;
   admin: boolean;
   owner: boolean;
   bot: boolean;
   verified: boolean;
+  avatar: string | null;
+  color: string | null;
+  look: PlayerLook | null;
+  card: CardLine[] | null;
+  badges: PlayerBadge[] | null;
+  suspended: number | null;
+  account: string | null;
+  auth: string | null;
+  conn: string | null;
+  input: number;
+  country: string | null;
+  platform: string | null;
+  afk: boolean;
+  watchingAd: boolean;
+  captain: boolean | null;
+  roomAdmin: boolean;
+  position: { x: number; y: number } | null;
 }
 ```
 
-`room.getInfo` and `room.getPlayers` return `ROOM_NOT_FOUND` when there is no active room.
+## Action methods
 
-### Room control
+All action methods return `{ queued: boolean }`. The official host queues
+actions and applies them on a later tick, so `queued: true` is an acceptance
+acknowledgement, not proof that the effect already happened. `queued: false`
+means the host declined the action or there was no transition.
 
-These operations map to verified methods of the official `RosikRoom`. The host queues actions and applies them on the next tick, so `queued: true` is an acceptance acknowledgement, **not** proof that the action has already taken effect. `queued: false` means the host declined the action or there was no transition to make.
+Player, room and gameplay actions:
 
-```json
-{ "message": "Welcome", "targetId": "p1", "options": { "type": "info", "color": "#ffd166", "bold": true } }
-{ "message": "Host chat", "targetId": null }
-{ "playerId": "p1", "team": "blue" }
-{ "playerId": "p1", "admin": true }
-{ "playerId": "p1", "reason": "spam", "ban": true }
-{ "playerId": "p1" }
-{ "paused": true, "by": "Host" }
-{ "minutes": 5 }
-{ "goals": 3 }
+```text
+room.sendAnnouncement    room.sendChat           room.playSound
+room.setPlayerTeam       room.setPlayerAdmin     room.kickPlayer
+room.clearBan            room.clearBans          room.reorderPlayers
+room.mutePlayer          room.unmutePlayer       room.setPlayerAfk
+room.setTeamCaptain      room.setRoomAdmins      room.setTeamsLock
+room.suspendPlayer       room.setPlayerBadges    room.setAfkSeconds
+room.setPlayerAfkPaused  room.setPlayerEnergy    room.setDiscProperties
+room.setPlayerDiscProperties                      room.setTeamColors
+room.startGame           room.stopGame           room.pauseGame
+room.setTimeLimit        room.setScoreLimit      room.setField
+room.setMap              room.setCustomStadium   room.setDefaultStadium
+room.setKickRateLimit    room.setRoomName        room.setPublic
+room.setPassword         room.setMaxPlayers      room.setDiscord
+room.setPlatforms        room.setLeague          room.scoreGoal
 ```
 
-| Method | Parameters |
-| --- | --- |
-| `room.sendAnnouncement` | `message` (non-empty, max 1000); optional `targetId`; optional `options` with `color` (max 32), `bold`, `type` (`info`/`success`/`warning`/`error`), `line`. |
-| `room.sendChat` | `message` (non-empty, max 1000); optional `targetId`. |
-| `room.setPlayerTeam` | `playerId`; `team` is `red`, `blue` or `spec`. |
-| `room.setPlayerAdmin` | `playerId`; boolean `admin`. |
-| `room.kickPlayer` | `playerId`; optional `reason` (max 100); optional boolean `ban` (default `false`). |
-| `room.clearBan` | `playerId`. The player may be offline. |
-| `room.startGame` / `room.stopGame` | No params (omitted or `{}`). `startGame` starts or restarts, matching the host. |
-| `room.pauseGame` | Optional boolean `paused` (default `true`); optional `by` (max 20). |
-| `room.setTimeLimit` | Integer `minutes`, `0–99`. |
-| `room.setScoreLimit` | Integer `goals`, `0–99`. |
+Field, objects and presentation:
 
-Targeted messages and player operations validate the player against the current room and return `PLAYER_NOT_FOUND` when the id is absent. Unknown fields and invalid values return `INVALID_PARAMS`. If a host build lacks a method, REP returns `UNSUPPORTED_OPERATION`.
+```text
+room.setBall             room.setBallProperties  room.removeBall
+room.clearBalls          room.setObject           room.removeObject
+room.clearObjects        room.setScoreboard       room.setMobileScoreboard
+room.setScoreboardPopup  room.setRoomNotice       room.setGoalMessages
+room.setPlayerSpawn      room.setPlayerAvatar     room.setPlayerColor
+room.setPlayerLook       room.setTeamLook         room.setThreeMen
+room.setKickoffTouch     room.setNoWaller         room.setEnergyRules
+room.setGoalColor        room.setGoalTeam         room.setPlayerCard
+room.setTimer            room.clearTimer          room.clearTimers
+room.setHud              room.clearHud            room.setBarrier
+room.clearBarriers       room.setMarker           room.clearMarkers
+room.setPlayerEffect     room.setLight            room.setGlobalLight
+room.resetLights         room.addBot              room.removeBot
+room.setBotTarget        room.setBotAim           room.setBotHints
+room.setMapScripts
+```
+
+Parameter names and constraints mirror the public SDK docs (`docs/sdk/*.md`) and
+are enforced by `engine/src/protocol/rep/schemas.ts`. Targeted messages and
+player operations return `PLAYER_NOT_FOUND` when the id is absent. If a host
+build lacks a method, REP returns `UNSUPPORTED_OPERATION`.
+
+### Binary replay transfer
+
+`room.stopRecording` downloads bytes and `room.saveReplay` uploads bytes through
+dedicated binary REP frames:
+
+```text
+[4-byte big-endian header length][UTF-8 JSON header][optional raw payload]
+```
+
+The header is a normal REP `RESPONSE`/`REQUEST`; uploads add
+`transfer: { id, size, sha256 }`. Limits are 16 MiB payload and 64 KiB header.
+The Engine verifies declared size and SHA-256 before calling the host and returns
+`INVALID_TRANSFER`, `PAYLOAD_TOO_LARGE` or `TRANSFER_ABORTED` on failure.
+`room.saveReplay` requires transfer metadata; `room.stopRecording` requires an
+empty upload payload. Replay bytes are never JSON-encoded, base64-encoded or
+logged.
 
 ## Events
 
@@ -214,26 +304,57 @@ Server-to-client event:
   "sequence": 0,
   "timestamp": 1765000000000,
   "event": "room.playerJoin",
-  "data": { "id": "p1", "name": "Player", "team": "red", "admin": false, "owner": false, "bot": false, "verified": false }
+  "data": { "id": "p1", "name": "Player", "team": "red", "admin": false,
+            "owner": false, "bot": false, "verified": false }
 }
 ```
 
-Implemented events (verified against the official `room-script.mjs` callbacks):
+Events verified against the official `room-script.mjs` callbacks:
 
 | Event | Payload |
 | --- | --- |
+| `room.link` | `{ link, code }` |
 | `room.playerJoin` | `PlayerSnapshot` |
-| `room.playerLeave` | `{ player: PlayerSnapshot, reason?: string }` |
-| `room.playerTeamChange` | `{ player: PlayerSnapshot, byPlayer: PlayerSnapshot \| null }` |
-| `room.playerAdminChange` | `{ player: PlayerSnapshot, byPlayer: PlayerSnapshot \| null }` |
-| `room.gameStart` | `{ player: PlayerSnapshot \| null }` |
-| `room.gameStop` | `{ player: PlayerSnapshot \| null }` |
-| `room.gamePause` | `{ player: PlayerSnapshot \| null }` |
-| `room.gameUnpause` | `{ player: PlayerSnapshot \| null }` |
+| `room.playerLeave` | `{ player, reason? }` |
+| `room.playerKicked` | `{ player, reason?, ban, byPlayer }` |
+| `room.playerChat` | `{ player, text, scope, to }` |
+| `room.playerTeamChange` | `{ player, byPlayer }` |
+| `room.playerAdminChange` | `{ player, byPlayer }` |
+| `room.playerAfkChange` | `{ player, afk, by }` |
+| `room.teamsLockChange` | `{ locked, byPlayer }` |
+| `room.leagueChange` | `{ on, byPlayer }` |
+| `room.leagueMatchStart` | `{ code }` |
+| `room.matchPublished` | `{ code, report }` |
+| `room.gameStart` / `gameStop` / `gamePause` / `gameUnpause` | `{ player }` |
+| `room.stadiumChange` | `{ name, byPlayer }` |
+| `room.kickRateLimitSet` | `{ min, rate, burst, byPlayer }` |
+| `room.teamGoal` | `{ team, scorer, assist, ownGoal, where }` |
+| `room.playerBallKick` / `playerBallTouch` | `{ player, ball }` |
+| `room.teamVictory` | `{ winner, red, blue }` |
+| `room.positionsReset` | `{}` |
+| `room.gameTick` | `{ tick }` |
+| `room.playerEnergyPad` | `{ player, pad, amount }` |
+| `room.timer` | `{ id }` |
+| `room.ballArea` / `playerArea` | `{ ball\|player, area, inside, at }` |
+| `room.playerButton` | `{ player, button, down, held }` |
+| `room.playerInput` | `{ player, prevInput }` |
+| `room.playerActivity` | `{ player }` |
+| `room.playerContact` | `{ a, b, speed }` |
+| `room.playerSuspensionEnd` | `{ player, back }` |
+| `room.playerWallJump` | `{ player }` |
 
-`sequence` is incremental **per connection**, starting at `0`. A client that sees a gap knows it lost events and should request fresh state (`engine.getStatus`, `room.getInfo`, `room.getPlayers`). REP v1 has no replay or persistence.
+`sequence` is incremental per connection, starting at `0`. A gap means events
+were lost; clients should request fresh state. `timestamp` is Unix milliseconds.
+REP v1 has no event replay or persistence.
 
-`timestamp` is Unix time in milliseconds.
+### Backpressure
+
+High-frequency events (`gameTick`, `playerInput`, `playerButton`,
+`playerActivity`, contact) are best-effort. If an authenticated client's
+WebSocket `bufferedAmount` reaches 1 MiB, new events are dropped for that
+connection and the first drop is logged as `event_backpressure`. Requests and
+responses are never dropped. This prevents a slow consumer from blocking the
+host or creating an unbounded queue.
 
 ## Error codes
 
@@ -242,31 +363,36 @@ Implemented events (verified against the official `room-script.mjs` callbacks):
 | `INVALID_MESSAGE` | Malformed envelope, method or payload. |
 | `UNSUPPORTED_VERSION` | REP version other than `1`. |
 | `UNAUTHORIZED` | Token rejected or handshake invalid. |
-| `AUTH_REQUIRED` | A request was sent before authentication. |
+| `AUTH_REQUIRED` | Request sent before authentication. |
 | `METHOD_NOT_FOUND` | Unknown method. |
 | `INVALID_PARAMS` | Parameters do not match the method contract. |
-| `ENGINE_NOT_READY` | The requested operation is unavailable in the current lifecycle state. |
+| `ENGINE_NOT_READY` | Operation unavailable in the current lifecycle state. |
 | `ROOM_NOT_FOUND` | No active room. |
-| `ROOM_ALREADY_EXISTS` | `room.create` was called while the engine already owns a room. |
-| `PLAYER_NOT_FOUND` | A player id is not in the current room; `details.playerId` repeats the safe id. |
-| `ROOM_ACTION_REJECTED` | The host explicitly rejected a room action. |
-| `UNSUPPORTED_OPERATION` | The running host does not expose the requested operation. |
-| `INTERNAL_ERROR` | Unexpected engine failure; internal details are not exposed. |
+| `ROOM_ALREADY_EXISTS` | `room.create` while a room already exists. |
+| `ROOM_ACTION_REJECTED` | Host explicitly rejected a room action. |
+| `PLAYER_NOT_FOUND` | Player id is not in the current room. |
+| `UNSUPPORTED_OPERATION` | Running host lacks the operation. |
+| `INTERNAL_ERROR` | Unexpected Engine failure; internals are not exposed. |
 | `MESSAGE_TOO_LARGE` | Message exceeds the transport limit. |
-| `NOT_CONNECTED` | Client-side: request attempted while disconnected. |
+| `PAYLOAD_TOO_LARGE` | Binary payload exceeds 16 MiB. |
+| `INVALID_TRANSFER` | Binary transfer metadata, size or digest is invalid. |
+| `TRANSFER_ABORTED` | Binary transfer was interrupted. |
+| `NOT_CONNECTED` | Client-side: request while disconnected. |
 | `CONNECTION_CLOSED` | Client-side: pending work aborted by disconnection. |
-| `REQUEST_TIMEOUT` | Client-side: the request exceeded its deadline. |
+| `REQUEST_TIMEOUT` | Client-side request deadline exceeded. |
 | `PROTOCOL_ERROR` | Client-side or lifecycle misuse. |
 
 ## Transport resilience
 
-- Maximum message size: 1 MiB (`ws` `maxPayload`, plus an explicit check).
-- Invalid JSON closes the connection with code `1007`.
-- Binary messages are rejected with `1003`.
-- Heartbeat: server pings every 30 s and terminates connections that miss a pong.
+- JSON message limit: 1 MiB (explicit check plus `ws` `maxPayload`).
+- Binary frame limit: 16 MiB payload and 64 KiB header.
+- Invalid JSON closes with `1007`; oversized messages close with `1009`.
+- Event backpressure: bounded 1 MiB queue per connection; events may drop,
+  requests/responses do not.
+- Heartbeat: server pings every 30 s and terminates clients that miss a pong.
 - Authentication timeout: 5 s.
-- Server closes client connections with `1001` during shutdown.
-- No automatic reconnection or event replay in v1.
+- Server closes connections with `1001` during shutdown.
+- No automatic reconnection, event replay or persistence in v1.
 
 ## Usage
 
@@ -275,10 +401,8 @@ Server:
 ```ts
 const engine = new RosikBallEngine({ search: "?headless=1" });
 await engine.initialize();
-
 const { url, token } = await engine.startRepServer();
 const room = await engine.createRoom({ roomName: "My room", public: false });
-
 // ...
 await engine.close();
 ```
@@ -288,16 +412,11 @@ Client:
 ```ts
 const client = new RepClient({ url, token });
 await client.connect();
-
 const status = await client.request("engine.getStatus");
 const players = await client.request("room.getPlayers");
-await client.request("room.sendAnnouncement", { message: "Welcome", options: { type: "info" } });
+await client.request("room.sendAnnouncement", { message: "Welcome" });
 await client.request("room.startGame");
-
-client.on("room.playerJoin", (player, meta) => {
-  console.log(meta.sequence, player);
-});
-
+client.on("room.playerJoin", (player, meta) => console.log(meta.sequence, player));
 await client.disconnect();
 ```
 
@@ -305,9 +424,10 @@ await client.disconnect();
 
 ```bash
 cd engine
-bun run test              # unit tests; integration tests are skipped
+bun run test              # unit and REP tests; live integration skipped
 bun run test:integration  # real official host + real RepClient
 bun run smoke             # host-only smoke test
 ```
 
-The integration run needs `--experimental-network-imports` (already set by the script) and network access to `https://rosikball.com`.
+The live integration run needs network access to `https://rosikball.com` and a
+Chromium executable.
