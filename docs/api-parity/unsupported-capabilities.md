@@ -18,8 +18,9 @@ states in `coverage-matrix.md`.
 | Capability | Reason | Representation |
 |---|---|---|
 | Chat cancellation | REP events are asynchronous; a listener cannot return a value to the host before the message is published. | `playerChat` is observational only; original host handlers keep their `return false`. |
-| At-least-once event delivery | Events are state notifications, not a durable log. | Sequence numbers are monotonic per connection, but clients must read authoritative state after gaps/slow periods. |
-| Guaranteed delivery for slow consumers | The Engine must not block the host or grow an unbounded queue for one client. | Once a connection's WebSocket `bufferedAmount` reaches 1 MiB, high-frequency events are dropped and the first drop is logged as `event_backpressure`. Requests and responses are never dropped. |
+| At-least-once event delivery | Events are state notifications, not a durable log. | Delivery is at-most-once. Sequence numbers advance for every event attempt, including dropped events; clients must read authoritative state after gaps/slow periods. |
+| Guaranteed delivery for slow consumers | The Engine must not block the host or grow an unbounded queue for one client. | Non-critical events are dropped under saturation. Critical events use a bounded FIFO (default 1 MiB / 1,024 events); overflow closes the connection with code `1013`. Requests and responses are never dropped. |
+| Exactly-once or replayable events | REP v1 has no durable log, acknowledgements or replay. | No replay after a gap or disconnection; reconnect starts a new sequence space. |
 | Binary payloads over the JSON channel | REP v1 JSON is for control messages. | Replays use framed binary transfers with transfer id, size, SHA-256 and a 16 MiB cap. |
 | Script execution sandbox | Managing map scripts is not the same as running arbitrary scripts. | Only public management calls; no sandbox without a separate architectural decision. |
 

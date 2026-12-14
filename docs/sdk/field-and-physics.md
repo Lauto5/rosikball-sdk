@@ -29,6 +29,8 @@ await room.setPlayerDiscProperties("p1", { xspeed: 0, yspeed: 0 });
 | --- | --- | --- |
 | `getBalls()` | None. | `BallSnapshot[]` including spawn, pattern, texture, last touch. |
 | `getBallProperties(ballId?)` | Optional ball id; first ball when omitted. | `BallSnapshot \| null`. |
+| `getBallPosition()` | None. | First ball position as `Vec3` or `null`. |
+| `getBallPosition(ballId)` | Ball id. | That ball's position as `Vec3`, or `null` when absent. |
 | `setBall(ballId, props)` | Ball id; `BallProperties`. | Creates/updates the ball. |
 | `setBallProperties(ballId, props)` | Ball id; `BallProperties`. | Queued boolean. |
 | `removeBall(ballId)` | Ball id. | Removes one ball. |

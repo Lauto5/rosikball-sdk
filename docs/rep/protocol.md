@@ -184,7 +184,8 @@ official host rules. Invalid fields reject with `INVALID_PARAMS`.
 | `room.getNoWaller` | none | `boolean \| null` |
 | `room.getEnergyRules` | none | `EnergyRules \| null` |
 | `room.getScores` | none | `Scores \| null` |
-| `room.getBallPosition` | none | `Vec3 \| null` |
+| `room.getBallPosition` | none | `Vec3 \| null` (first ball) |
+| `room.getBallPosition` | `{ ballId }` | `Vec3 \| null` for that ball |
 | `room.getTeamCaptain` | `{ team }` | `string \| null` |
 | `room.getMap` | none | `RoomMap \| null` |
 | `room.getScoreboard` | none | `Scoreboard \| null` |
@@ -343,18 +344,42 @@ Events verified against the official `room-script.mjs` callbacks:
 | `room.playerSuspensionEnd` | `{ player, back }` |
 | `room.playerWallJump` | `{ player }` |
 
-`sequence` is incremental per connection, starting at `0`. A gap means events
-were lost; clients should request fresh state. `timestamp` is Unix milliseconds.
-REP v1 has no event replay or persistence.
+`sequence` is incremental per connection, starting at `0`. It advances for every
+event attempt, including an event dropped because the client is saturated. A
+gap therefore means at least one event was discarded; clients should request
+fresh state instead of assuming lossless delivery. A critical event queued
+during backpressure keeps the sequence assigned when it entered the queue, so
+it does not create a gap if it is eventually delivered. `timestamp` is Unix
+milliseconds. REP v1 has no event replay or persistence.
 
-### Backpressure
+### Backpressure and delivery guarantees
 
-High-frequency events (`gameTick`, `playerInput`, `playerButton`,
-`playerActivity`, contact) are best-effort. If an authenticated client's
-WebSocket `bufferedAmount` reaches 1 MiB, new events are dropped for that
-connection and the first drop is logged as `event_backpressure`. Requests and
-responses are never dropped. This prevents a slow consumer from blocking the
-host or creating an unbounded queue.
+The transport classifies the real implemented event names into three groups:
+
+| Class | Events | Policy |
+| --- | --- | --- |
+| Critical | `room.link`, `room.playerJoin`, `room.playerLeave`, `room.playerKicked`, `room.playerTeamChange`, `room.playerAdminChange`, `room.playerAfkChange`, `room.teamsLockChange`, `room.leagueChange`, `room.leagueMatchStart`, `room.matchPublished`, `room.gameStart`, `room.gameStop`, `room.gamePause`, `room.gameUnpause`, `room.stadiumChange`, `room.teamGoal`, `room.teamVictory`, `room.timer`, `room.playerSuspensionEnd` | Never silently dropped. Queued per connection while the socket is saturated. |
+| High-frequency | `room.gameTick`, `room.playerInput`, `room.playerButton`, `room.playerActivity`, `room.playerContact` | Dropped under saturation. No coalescing is implemented in v1. |
+| Normal | All other implemented room events | Dropped under saturation. |
+
+When `bufferedAmount` reaches the configured event buffer (default 1 MiB),
+non-critical events are dropped and counted. Critical events are serialized into
+a bounded FIFO queue and flushed in order as the socket drains. The default
+queue bounds are 1 MiB and 1,024 events; both are configurable. If a critical
+event would exceed either bound, the Engine logs
+`event_backpressure_disconnect` with counters and closes the connection with
+WebSocket code `1013` (`Try Again Later`). It never grows an unbounded queue and
+never blocks the room loop indefinitely.
+
+Request/response traffic bypasses this event policy, so commands and reads are
+not dropped because of event saturation. The server exposes non-sensitive
+counters through `getDiagnostics()` and each connection through
+`getBackpressureStats()`: sent events, drops by class, pending critical events,
+maximum queue size, saturation disconnects and current buffered amount.
+
+Delivery is at-most-once for events. There is no exactly-once claim, no event
+replay and no automatic recovery after disconnection. Reconnecting creates a new
+connection with a new sequence space and no inherited queue.
 
 ## Error codes
 
@@ -387,8 +412,9 @@ host or creating an unbounded queue.
 - JSON message limit: 1 MiB (explicit check plus `ws` `maxPayload`).
 - Binary frame limit: 16 MiB payload and 64 KiB header.
 - Invalid JSON closes with `1007`; oversized messages close with `1009`.
-- Event backpressure: bounded 1 MiB queue per connection; events may drop,
-  requests/responses do not.
+- Event backpressure: bounded critical FIFO (default 1 MiB / 1,024 events),
+  explicit drops for normal/high-frequency events, controlled `1013` close on
+  critical overflow; requests/responses do not participate in event drops.
 - Heartbeat: server pings every 30 s and terminates clients that miss a pong.
 - Authentication timeout: 5 s.
 - Server closes connections with `1001` during shutdown.

@@ -76,7 +76,8 @@ Invalid values reject with `InvalidRoomConfigError` before the Engine starts.
 | `getInfo()` | None. | `RoomInfo`. |
 | `isGameRunning()` | None. | `boolean` from `getInfo().gameRunning`. |
 | `getScores()` | None. | Scores, time, limits, phase, kickoff team. |
-| `getBallPosition()` | None. | First ball position or `null`. |
+| `getBallPosition()` | None. | First ball position as `Vec3` or `null`. |
+| `getBallPosition(ballId)` | Ball id. | That ball's position as `Vec3`, or `null` when the id does not exist. |
 | `getTeamCaptain(team)` | `red` / `blue`. | Captain id or `null`. |
 | `getMap()` | None. | Map metadata or `null`. |
 | `getScoreboard()` | None. | Current scoreboard or `null`. |
