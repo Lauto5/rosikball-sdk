@@ -31,7 +31,8 @@
     "build:js": "bun build ./src/index.ts --outfile ./dist/index.js --format esm --target node && bun build ./src/index.ts --outfile ./dist/index.cjs --format cjs --target node",
     "build:types": "tsc -p tsconfig.build.json",
     "clean": "rm -rf dist",
-    "build:engine": "cd engine && bun run build"
+    "build:engine": "cd engine && bun run build",
+    "test:consumer": "bun run build && node examples/javascript/consumer.mjs --check && node examples/javascript/consumer.cjs --check && bun examples/javascript/consumer.mjs --check && bun examples/typescript/consumer.ts --check && tsc -p examples/typescript/tsconfig.json --noEmit"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
