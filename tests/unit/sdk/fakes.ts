@@ -43,10 +43,59 @@ export class FakeConnection implements RepConnectionPort {
       playerCount: 0,
     }));
     this.responses.set("room.getPlayers", () => []);
+    this.responses.set("room.getPlayer", () => null);
+    this.responses.set("room.getPlayerBadges", () => null);
+    this.responses.set("room.getScores", () => null);
+    this.responses.set("room.getBallPosition", () => null);
+    this.responses.set("room.getTeamCaptain", () => null);
+    this.responses.set("room.getMap", () => null);
+    this.responses.set("room.getScoreboard", () => ({ rows: [] }));
+    this.responses.set("room.getPlatforms", () => "all");
+    this.responses.set("room.getLeague", () => false);
+    this.responses.set("room.getReclaimKey", () => null);
+    this.responses.set("room.getSuspensions", () => []);
+    this.responses.set("room.getAfkSeconds", () => 30);
+    this.responses.set("room.getPlayerEnergy", () => null);
+    this.responses.set("room.getKickRateLimit", () => null);
+    this.responses.set("room.getDiscCount", () => 3);
+    this.responses.set("room.getDiscProperties", () => ({
+      x: 0, y: 0, z: 0, xspeed: 0, yspeed: 0, zspeed: 0, radius: 0.5,
+    }));
+    this.responses.set("room.getBalls", () => []);
+    this.responses.set("room.getBallProperties", () => ({
+      id: "ball:0", x: 0, y: 0, z: 0, xspeed: 0, yspeed: 0, zspeed: 0,
+      radius: 0.5, mass: 1, damping: 0, bounce: 0, playerBounce: 0,
+      maxSpeed: 0, gravity: 0, pattern: "plain", texture: "smooth",
+      color: null, color2: null, spawn: null, map: true, lastTouch: null,
+    }));
+    this.responses.set("room.getPlayerDiscProperties", () => null);
+    this.responses.set("room.getGoals", () => []);
+    this.responses.set("room.getZones", () => []);
+    this.responses.set("room.getObjects", () => ({}));
+    this.responses.set("room.getPlayerLook", () => null);
+    this.responses.set("room.getTeamLook", () => null);
+    this.responses.set("room.getThreeMen", () => null);
+    this.responses.set("room.getKickoffTouch", () => 0);
+    this.responses.set("room.getNoWaller", () => null);
+    this.responses.set("room.getEnergyRules", () => null);
+    this.responses.set("room.getTimers", () => []);
+    this.responses.set("room.getHud", () => []);
+    this.responses.set("room.getAreas", () => []);
+    this.responses.set("room.getPoints", () => []);
+    this.responses.set("room.isInArea", () => false);
+    this.responses.set("room.getBarriers", () => []);
+    this.responses.set("room.getMarkers", () => []);
+    this.responses.set("room.getPlayerEffects", () => []);
+    this.responses.set("room.getLights", () => []);
+    this.responses.set("room.getGlobalLight", () => null);
+    this.responses.set("room.getBotHints", () => null);
+    this.responses.set("room.getMapScript", () => null);
+    this.responses.set("room.stopRecording", () => new Uint8Array([1, 2, 3]));
     this.responses.set("room.close", () => ({ closed: true }));
     for (const method of [
       "room.sendAnnouncement",
       "room.sendChat",
+      "room.playSound",
       "room.setPlayerTeam",
       "room.setPlayerAdmin",
       "room.kickPlayer",
@@ -56,6 +105,80 @@ export class FakeConnection implements RepConnectionPort {
       "room.pauseGame",
       "room.setTimeLimit",
       "room.setScoreLimit",
+      "room.setRoomName",
+      "room.setPublic",
+      "room.setPassword",
+      "room.setMaxPlayers",
+      "room.setDiscord",
+      "room.setPlatforms",
+      "room.setLeague",
+      "room.clearBans",
+      "room.reorderPlayers",
+      "room.mutePlayer",
+      "room.unmutePlayer",
+      "room.setPlayerAfk",
+      "room.setTeamCaptain",
+      "room.setRoomAdmins",
+      "room.setTeamsLock",
+      "room.suspendPlayer",
+      "room.setPlayerBadges",
+      "room.setAfkSeconds",
+      "room.setPlayerAfkPaused",
+      "room.setPlayerEnergy",
+      "room.setDiscProperties",
+      "room.setPlayerDiscProperties",
+      "room.setBall",
+      "room.setBallProperties",
+      "room.removeBall",
+      "room.clearBalls",
+      "room.setTimer",
+      "room.clearTimer",
+      "room.clearTimers",
+      "room.setHud",
+      "room.clearHud",
+      "room.setBarrier",
+      "room.clearBarriers",
+      "room.setMarker",
+      "room.clearMarkers",
+      "room.setPlayerEffect",
+      "room.setLight",
+      "room.setGlobalLight",
+      "room.resetLights",
+      "room.addBot",
+      "room.removeBot",
+      "room.setBotTarget",
+      "room.setBotAim",
+      "room.setBotHints",
+      "room.startRecording",
+      "room.saveReplay",
+      "room.setMapScripts",
+      "room.setTeamColors",
+      "room.setObject",
+      "room.removeObject",
+      "room.clearObjects",
+      "room.setScoreboard",
+      "room.setMobileScoreboard",
+      "room.setScoreboardPopup",
+      "room.setRoomNotice",
+      "room.setGoalMessages",
+      "room.setPlayerSpawn",
+      "room.setPlayerAvatar",
+      "room.setPlayerColor",
+      "room.setPlayerLook",
+      "room.setTeamLook",
+      "room.setThreeMen",
+      "room.setKickoffTouch",
+      "room.setNoWaller",
+      "room.setEnergyRules",
+      "room.setGoalColor",
+      "room.setGoalTeam",
+      "room.setPlayerCard",
+      "room.scoreGoal",
+      "room.setField",
+      "room.setMap",
+      "room.setCustomStadium",
+      "room.setDefaultStadium",
+      "room.setKickRateLimit",
     ]) {
       this.responses.set(method, () => ({ queued: true }));
     }
@@ -73,6 +196,28 @@ export class FakeConnection implements RepConnectionPort {
 
   public async request<T = unknown>(method: string, params?: unknown): Promise<T> {
     this.requests.push({ method, params });
+    const handler = this.responses.get(method);
+    if (!handler) throw new Error(`Unexpected request: ${method}`);
+    return (await handler(params)) as T;
+  }
+
+  public async requestBinary(method: string, params?: unknown): Promise<Uint8Array> {
+    this.requests.push({ method, params });
+    const handler = this.responses.get(method);
+    if (!handler) throw new Error(`Unexpected request: ${method}`);
+    const result = await handler(params);
+    if (!(result instanceof Uint8Array)) {
+      throw new Error(`Binary response expected for ${method}`);
+    }
+    return result;
+  }
+
+  public async requestWithBytes<T = unknown>(
+    method: string,
+    params: unknown,
+    bytes: Uint8Array,
+  ): Promise<T> {
+    this.requests.push({ method, params: { ...(params as object), bytes } });
     const handler = this.responses.get(method);
     if (!handler) throw new Error(`Unexpected request: ${method}`);
     return (await handler(params)) as T;

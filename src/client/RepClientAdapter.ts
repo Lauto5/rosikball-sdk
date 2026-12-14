@@ -4,7 +4,10 @@ import type { EngineBootstrapInfo } from "../application/ports/EngineBootstrapIn
 import type { RepConnectionPort } from "../application/ports/RepConnectionPort.js";
 import { EngineConnectionError, EngineRequestError } from "../domain/errors/SdkError.js";
 
-export type RepClientLike = Pick<RepClient, "connect" | "request" | "on" | "disconnect">;
+export type RepClientLike = Pick<
+  RepClient,
+  "connect" | "request" | "requestBinary" | "requestWithBytes" | "on" | "disconnect"
+>;
 
 export interface RepClientAdapterOptions {
   requestTimeoutMs?: number;
@@ -68,6 +71,42 @@ export class RepClientAdapter implements RepConnectionPort {
     }
     try {
       return await client.request<T>(method, params);
+    } catch (error) {
+      const repCode = readRepCode(error);
+      throw new EngineRequestError(`The engine rejected the "${method}" request.`, {
+        cause: error,
+        repCode,
+      });
+    }
+  }
+
+  public async requestBinary(method: string, params?: unknown): Promise<Uint8Array> {
+    const client = this.client;
+    if (!client) {
+      throw new EngineConnectionError("The engine connection is not open.");
+    }
+    try {
+      return await client.requestBinary(method, params);
+    } catch (error) {
+      const repCode = readRepCode(error);
+      throw new EngineRequestError(`The engine rejected the "${method}" request.`, {
+        cause: error,
+        repCode,
+      });
+    }
+  }
+
+  public async requestWithBytes<T = unknown>(
+    method: string,
+    params: unknown,
+    bytes: Uint8Array,
+  ): Promise<T> {
+    const client = this.client;
+    if (!client) {
+      throw new EngineConnectionError("The engine connection is not open.");
+    }
+    try {
+      return await client.requestWithBytes<T>(method, params, bytes);
     } catch (error) {
       const repCode = readRepCode(error);
       throw new EngineRequestError(`The engine rejected the "${method}" request.`, {

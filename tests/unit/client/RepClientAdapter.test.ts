@@ -40,6 +40,16 @@ class FakeClient implements RepClientLike {
     return this.requestResult as T;
   }
 
+  public async requestBinary(): Promise<Uint8Array> {
+    if (this.requestError) throw this.requestError;
+    return new Uint8Array([1, 2, 3]);
+  }
+
+  public async requestWithBytes<T = unknown>(): Promise<T> {
+    if (this.requestError) throw this.requestError;
+    return this.requestResult as T;
+  }
+
   public on<T = unknown>(event: string, listener: RepEventListener<T>): () => void {
     this.handlers.set(event, (data) => listener(data as T, { sequence: 0, timestamp: 0, event }));
     return () => this.handlers.delete(event);

@@ -9,7 +9,8 @@ export type SdkErrorCode =
   | "PLAYER_NOT_FOUND"
   | "UNSUPPORTED_OPERATION"
   | "INVALID_ROOM_CONFIG"
-  | "SDK_STATE";
+  | "SDK_STATE"
+  | "HTTP_REQUEST";
 
 export interface SdkErrorOptions {
   cause?: unknown;
@@ -94,5 +95,24 @@ export class InvalidRoomConfigError extends RosikBallError {
 export class SdkStateError extends RosikBallError {
   public constructor(message: string, options?: SdkErrorOptions) {
     super("SDK_STATE", message, options);
+  }
+}
+
+export interface RosikBallHttpErrorOptions extends SdkErrorOptions {
+  url: string;
+  status?: number | null;
+  apiCode?: string | null;
+}
+
+export class RosikBallHttpError extends RosikBallError {
+  public readonly url: string;
+  public readonly status: number | null;
+  public readonly apiCode: string | null;
+
+  public constructor(message: string, options: RosikBallHttpErrorOptions) {
+    super("HTTP_REQUEST", message, { cause: options.cause });
+    this.url = options.url;
+    this.status = options.status ?? null;
+    this.apiCode = options.apiCode ?? null;
   }
 }

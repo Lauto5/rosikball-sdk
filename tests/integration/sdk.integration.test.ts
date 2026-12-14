@@ -51,6 +51,7 @@ describe.skipIf(!RUN_INTEGRATION)("public SDK integration", () => {
         expect(info.roomCode.length).toBeGreaterThan(0);
         expect(info.playerCount).toBe(0);
         expect(info.gameRunning).toBe(false);
+        await expect(room.isGameRunning()).resolves.toBe(false);
 
         const players = await room.getPlayers();
         expect(players).toEqual([]);
